@@ -1,0 +1,45 @@
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.hprof
+.cxx/
+.externalNativeBuild/
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python environments and caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local secrets and runtime data
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.pem
+*.key
+*.db
+*.sqlite
+*.sqlite3
+logs/
+
+# Downloaded model weights and checkpoints
+*.gguf
+*.safetensors
+*.litertlm
+*.pt
+*.pth
+checkpoints/
