@@ -18,7 +18,7 @@ docs/              需求、设计、接口与协作安排
 
 - [需求与开发方案](docs/project-plan.md)：评分要求、产品范围、技术路线与验收。
 - [四人分工与协作](docs/team-workflow.md)：职责明细、交付验收、并行开发和联调方式。
-- [接口草案](docs/interface-draft.md)：模块之间的数据和错误约定，实施前需共同确认。
+- [前后端接口](docs/interface-draft.md)：当前通信协议、示例、认证和错误处理；接口调整时同步更新。
 - [产品与模型协作设计草案](docs/product-and-model-design-draft.md)：页面流程、C/Python 场景、角色数据及训练评估建议。
 - [逐项验收清单](docs/acceptance-checklist.md)：必做、选做功能的实现、验证与待完成事项。
 

@@ -1,53 +1,59 @@
-# 模块接口草案
+# 当前前后端接口
 
-本文描述仓库中已实现的第一版接口，具体部署、错误码和模型适配仍可在组内联调后调整；变更时同步更新调用方和示例。
+本文记录仓库当前实现，供组员联调；接口变更须同步调用方、服务端和示例。真实模型服务商尚未确定，当前流程已通过测试替身联调，尚未完成真实模型验收。
 
-当前页面通过 `/v1/agent` 调用模型服务，并在设备本地保存任务；执行通过 `/v1/execute` 进入受限容器。模型服务商和密钥由部署者配置。更完整的页面、角色输出和训练建议见[产品与模型协作设计草案](product-and-model-design-draft.md)。
+## 架构与连接
 
-## 任务与阶段
+安卓端在本机调度四个阶段、保存任务，通过 HTTP(S) JSON 调用 Python 服务。Python 服务调用模型接口或 Docker；安卓端不直接连接模型供应商或 Docker。入口以 [ModelServiceClient.kt](../android-app/app/src/main/java/edu/xiaohang/assistant/network/ModelServiceClient.kt) 与 [app.py](../model-service/app.py) 为准。
 
-任务建议包含：任务 ID、用户需求、编程语言、用户约束、创建及更新时间。每个阶段建议包含：所属任务 ID、角色、状态、输入引用或摘要、结果、错误信息及时间。
+- 服务默认监听 `127.0.0.1:8765`。调试版仅允许 `10.0.2.2`、`127.0.0.1`、`localhost` 使用 HTTP；其他地址及发布版须使用 HTTPS。模拟器调试也可通过 `adb reverse tcp:8765 tcp:8765` 访问本机服务。
+- 安卓端设置的是服务根地址，不能附带路径、查询参数或凭据。客户端发送 `Content-Type: application/json; charset=utf-8`，不跟随重定向，连接超时 15 秒、读取超时 90 秒。
+- 服务设置 `XH_SERVICE_TOKEN` 后所有接口要求 `Authorization: Bearer <服务令牌>`；执行接口必须配置服务令牌。令牌在安卓端只存在进程内，模型 API 密钥只配置在服务端。
+- `GET /health` 返回 `{"ok":true,"model_configured":true}` 等状态，后者只表明配置存在，不证明模型可用。
 
-阶段状态建议为 `pending`、`running`、`succeeded`、`failed`；取消、重试和恢复语义在实现前确认。依赖阶段失败时，后续阶段不应将错误或空结果当作有效输入。
+## `POST /v1/agent`
 
-角色暂定 `analyst`、`generator`、`reviewer`、`reviser` 和按需触发的 `debugger`。实际模型可以相同，但各角色的职责、输入和输出应可区分。
-
-## 页面调用流程
-
-页面向流程提交需求、语言和约束；流程提供启动任务、观察阶段状态及结果、重试失败阶段等能力。异步状态更新、取消和重复提交的处理方式由 A、B 在工程创建时确定。
-
-`workflow/Workflow.kt` 的 `TaskInput` 将约束与输入输出示例暂存为字符串，并包含已有代码和代码展示偏好；`StageResult` 包含角色、状态、展示文本和结构化原始结果。`data/TaskStore.kt` 保存任务 ID、阶段结果及调试历史。阶段失败后不继续后续角色，用户可重试失败阶段。
-
-## 流程调用模型服务
-
-下面是逻辑数据示例，不指定最终 HTTP 路径或响应结构：
+请求示例（`context` 是 JSON 对象序列化后的**字符串**，实际任务还会包含 `existing_code`、`examples`、`previous_stages` 等字段）：
 
 ```json
 {
-  "role": "generator",
-  "language": "Python",
-  "instruction": "根据需求分析结果生成代码和解释",
-  "context": "前一阶段的有效结果"
+  "role": "analyst",
+  "language": "C",
+  "instruction": "需求分析",
+  "context": "{\"requirement\":\"求数组最大值\",\"language\":\"C\",\"constraints\":\"不使用全局变量\",\"existing_code\":\"\",\"examples\":\"\",\"previous_stages\":{}}"
 }
 ```
+
+当前支持 `analyst`、`generator`、`reviewer`、`reviser` 和 `debugger`；语言为 `C` 或 `Python`。`instruction` 随请求发送，但当前服务端不使用其内容，而根据 `role` 选择服务端角色指令。上下文包括用户需求、约束和前序成功阶段结果；调试时还包含当前代码、反馈和保留的历史轮次。
+
+成功响应示例（`content` 同样是 JSON 序列化后的字符串）：
 
 ```json
 {
   "success": true,
-  "content": "示例模型结果",
-  "finish_reason": "completed",
-  "error_message": null
+  "content": "{\"goal\":\"求最大值\",\"inputs_outputs\":\"输入数组，输出最大值\",\"constraints\":[\"不使用全局变量\"],\"open_questions\":[],\"schema_version\":1,\"role\":\"analyst\"}",
+  "finish_reason": "stop"
 }
 ```
 
-实施前还需约定超时、网络失败、服务错误、空输出及长度截断的表示；不能假设所有模型供应商提供相同的结束原因。模型服务应避免向客户端返回密钥或敏感配置。
+各角色输出字段和类型以服务端 `ROLES`、`validate_result` 及安卓端 `validateStage` 为准；四阶段顺序、失败停止和重试由安卓端管理。结果为空、缺字段、非 JSON、明显占位、长度截断或过滤会被识别为失败。此校验不能证明代码正确。
 
-`network/ModelServiceClient.kt` 以服务根地址为参数，分别请求 `/v1/agent` 和 `/v1/execute`；如服务启用令牌，使用 `Authorization: Bearer`。调试版只对模拟器本机回环地址允许 HTTP，其他情况使用 HTTPS。`content` 是角色结果 JSON 序列化后的字符串；当前不支持流式输出。模型服务返回错误时客户端显示消息并停止阶段。
+## `POST /v1/execute`
 
-## 数据存取与调试反馈
+```json
+{"language":"Python","code":"print(input())","stdin":"hello\n"}
+```
 
-本地任务记录支持保存、列出、打开和删除，包含阶段结果及其代码版本。调试请求包含当前代码、语言、报错或测试结果及相关任务约束，返回定位依据、可能原因、修复建议和验证步骤。
+成功执行的响应示例：
 
-调试请求附带当前代码、反馈及保留的调试轮次。清除记忆后，后续请求不再包含约束、此前阶段和调试轮次，但仍会发送当前题目、代码与本次反馈。执行接口接收 `language`、`code`、`stdin`，返回 `status`、`stdout`、`stderr`、`exit_code` 和 `limits`；执行需要 Docker 镜像和服务令牌。
+```json
+{"success":true,"status":"finished","stdout":"hello\n","stderr":"","exit_code":0,"limits":{"timeout_seconds":10,"memory_mb":192,"cpu":0.5,"pids":32,"output_bytes_per_stream":32768,"network":"none"}}
+```
 
-数据存储、页面展示、模型调用和流程调度分别承担各自职责；不把模型推测标记为实际执行结果。是否保存完整提示词、模型标识和调用元数据，应在隐私和调试需要之间协商，并明确记录。
+`status` 也可能是 `timeout`、`output_limit`；`finished` 表示进程结束，不保证退出码为零。C 编译与运行共用总时限，输入为一次性标准输入；不支持交互终端。限额为配置上限，不是实际资源消耗。
+
+## 错误、存储与模型接入
+
+POST 出错返回非 2xx 状态及 `{"success":false,"error_message":"说明"}`；如未授权是 401，服务不可用是 503，参数错误通常是 400，模型接口失败通常是 502。客户端显示错误，中止当前阶段，可在工作区重试；不把错误当作模型结果。
+
+任务、阶段及最近调试轮次存于安卓本地 SQLite；上下文清除和记录删除是现有操作。模型接口配置及部署方法见[模型服务说明](../model-service/README.md)，当前非流式，服务端支持兼容 `model`、`messages`、`choices[0].message.content` 的聊天接口。模型名称、密钥及供应商需部署者配置；若微调模型协议、HTTPS 或认证不同，需要在服务端增加适配。
