@@ -1,5 +1,11 @@
 package edu.xiaohang.assistant.workflow
 
+import edu.xiaohang.assistant.network.ModelRequest
+import edu.xiaohang.assistant.network.ModelServiceClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+
 /** Temporary UI contract: the team must agree it before replacing the example gateway. */
 data class TaskInput(
     val requirement: String,
@@ -15,28 +21,103 @@ data class StageResult(
     val content: String,
     val role: String = "",
     val subtitle: String = "",
+    val roleCode: String = "",
+    val status: String = "pending",
+    val raw: String = "",
 )
 
 interface WorkflowGateway {
-    suspend fun run(input: TaskInput): List<StageResult>
+    suspend fun run(input: TaskInput, initial: List<StageResult>, startAt: Int, onUpdate: (List<StageResult>) -> Unit): List<StageResult>
 }
 
-/** Curated reference content for UI development. It does not process the user's task. */
-class ExampleWorkflow : WorkflowGateway {
-    override suspend fun run(input: TaskInput): List<StageResult> = if (input.language == "C") {
-        listOf(
-            StageResult("需求分析", "示例题目要求读取整数数量和数据，找出最大值；数量为 0 时提示没有数据。", "分析员", "明确输入、输出和边界"),
-            StageResult("代码生成", "示例使用循环读取整数并更新最大值。首次读取的数作为初始最大值，避免负数场景出错。", "编程员", "根据分析构思实现"),
-            StageResult("代码审查", "示例审查关注数量为 0、输入无效以及全为负数的情况。这里展示的是预置审查说明。", "审查员", "检查边界与潜在问题"),
-            StageResult("代码修改", "示例增加了数量和输入读取的检查，并在没有数据时提前结束。", "修改员", "结合审查意见完善代码"),
-        )
-    } else {
-        listOf(
-            StageResult("需求分析", "示例题目要求计算一组成绩的平均值；没有成绩时提示用户，而不是执行除法。", "分析员", "明确输入、输出和边界"),
-            StageResult("代码生成", "示例使用 sum 和 len 计算平均值，计算前先检查列表是否为空。", "编程员", "根据分析构思实现"),
-            StageResult("代码审查", "示例审查关注空列表导致的除零错误，以及输入不能转换为数字时的处理。", "审查员", "检查边界与潜在问题"),
-            StageResult("代码修改", "示例增加空列表和数字转换错误的处理，让程序能给出清晰提示。", "修改员", "结合审查意见完善代码"),
-        )
+fun emptyStages() = listOf(
+    StageResult("需求分析", "", "分析员", "明确输入、输出和边界", "analyst"),
+    StageResult("代码生成", "", "编程员", "根据分析构思实现", "generator"),
+    StageResult("代码审查", "", "审查员", "检查边界与潜在问题", "reviewer"),
+    StageResult("代码修改", "", "修改员", "结合审查意见完善代码", "reviser"),
+)
+
+fun contextFor(input: TaskInput, stages: List<StageResult>, code: String? = null, feedback: String? = null): JSONObject {
+    val prior = JSONObject()
+    stages.filter { it.status == "succeeded" && it.raw.isNotBlank() }.forEach { prior.put(it.roleCode, JSONObject(it.raw)) }
+    return JSONObject().put("requirement", input.requirement).put("language", input.language)
+        .put("constraints", input.constraints).put("existing_code", input.existingCode)
+        .put("examples", input.examples).put("previous_stages", prior)
+        .apply { if (code != null) put("current_code", code); if (feedback != null) put("feedback", feedback) }
+}
+
+fun validateStage(role: String, raw: String): JSONObject {
+    val obj = try { JSONObject(raw) } catch (_: Exception) { throw IOException("模型回答不是有效的结构化内容") }
+    val fields = when (role) {
+        "analyst" -> listOf("goal", "inputs_outputs", "constraints", "open_questions")
+        "generator" -> listOf("code", "explanation", "key_points", "assumptions")
+        "reviewer" -> listOf("issues")
+        "reviser" -> listOf("code", "changes")
+        "debugger" -> listOf("evidence", "possible_causes", "suggestions", "verification_steps", "needs_more_info")
+        else -> throw IOException("未知角色")
+    }
+    if (fields.any { !obj.has(it) || obj.isNull(it) }) throw IOException("模型回答缺少必要字段")
+    val arrays = when (role) {
+        "analyst" -> listOf("constraints", "open_questions")
+        "generator" -> listOf("key_points", "assumptions")
+        "reviewer" -> listOf("issues")
+        "reviser" -> listOf("changes")
+        else -> listOf("evidence", "possible_causes", "suggestions", "verification_steps")
+    }
+    if (arrays.any { obj.optJSONArray(it) == null }) throw IOException("模型回答字段类型无效")
+    if (role == "debugger" && obj.opt("needs_more_info") !is Boolean) throw IOException("调试反馈字段类型无效")
+    if (role in setOf("generator", "reviser")) {
+        if (obj.opt("code") !is String) throw IOException("模型返回的代码格式无效")
+        val code = obj.optString("code").trim()
+        if (code.isEmpty() || code.startsWith("```") || Regex("\\b(TODO|FIXME)\\b|代码省略|此处省略", RegexOption.IGNORE_CASE).containsMatchIn(code)) throw IOException("模型返回的代码明显不完整")
+    }
+    return obj
+}
+
+fun displayStage(role: String, obj: JSONObject): String {
+    fun text(key: String) = obj.optString(key).takeUnless { it == "null" }.orEmpty()
+    fun array(key: String): String {
+        val a = obj.optJSONArray(key) ?: return ""
+        return (0 until a.length()).joinToString("\n") { "• ${a.opt(it)}" }
+    }
+    return when (role) {
+        "analyst" -> "目标：${text("goal")}\n\n输入与输出：${text("inputs_outputs")}\n\n约束：\n${array("constraints")}\n\n待澄清：\n${array("open_questions")}"
+        "generator" -> "思路：${text("explanation")}\n\n关键点：\n${array("key_points")}\n\n假设：\n${array("assumptions")}"
+        "reviewer" -> {
+            val issues = obj.optJSONArray("issues") ?: JSONArray()
+            if (issues.length() == 0) "本次审查未发现问题；这不代表代码一定正确。" else (0 until issues.length()).joinToString("\n\n") { i ->
+                val item = issues.optJSONObject(i)
+                if (item == null) "• ${issues.opt(i)}" else "位置：${item.optString("location")}\n依据：${item.optString("evidence")}\n原因：${item.optString("reason")}\n建议：${item.optString("suggestion")}"
+            }
+        }
+        "reviser" -> "修改说明：\n${array("changes")}"
+        "debugger" -> "定位依据：\n${array("evidence")}\n\n可能原因：\n${array("possible_causes")}\n\n修复建议：\n${array("suggestions")}\n\n验证步骤：\n${array("verification_steps")}" + if (obj.optBoolean("needs_more_info")) "\n\n信息不足，请补充代码或完整报错。" else ""
+        else -> ""
+    }
+}
+
+class RealWorkflow(private val client: ModelServiceClient) : WorkflowGateway {
+    override suspend fun run(input: TaskInput, initial: List<StageResult>, startAt: Int, onUpdate: (List<StageResult>) -> Unit): List<StageResult> {
+        val stages = initial.toMutableList()
+        for (i in startAt until stages.size) {
+            if (stages.take(i).any { it.status != "succeeded" }) throw IOException("前序阶段未完成")
+            stages[i] = stages[i].copy(status = "running", content = "正在调用模型…", raw = "")
+            onUpdate(stages.toList())
+            try {
+                val stage = stages[i]
+                val response = client.request(ModelRequest(stage.roleCode, input.language, stage.title, contextFor(input, stages.take(i)).toString()))
+                val result = validateStage(stage.roleCode, response.content)
+                stages[i] = stage.copy(status = "succeeded", raw = result.toString(), content = displayStage(stage.roleCode, result))
+                onUpdate(stages.toList())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stages[i] = stages[i].copy(status = "failed", content = e.message ?: "调用失败，请重试", raw = "")
+                onUpdate(stages.toList())
+                break
+            }
+        }
+        return stages.toList()
     }
 }
 

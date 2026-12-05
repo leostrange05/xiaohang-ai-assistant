@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private enum class Page { HOME, TASK, WORKSPACE, CODE, DEBUG, HISTORY, SETTINGS }
+private enum class Page { HOME, TASK, WORKSPACE, CODE, DEBUG, RUN, HISTORY, SETTINGS }
 
 @Composable
 fun AssistantApp(model: AssistantViewModel = viewModel()) {
@@ -51,7 +51,7 @@ fun AssistantApp(model: AssistantViewModel = viewModel()) {
         AlertDialog(
             onDismissRequest = { templateToConfirm = null },
             title = { Text("替换当前输入？") },
-            text = { Text("加载课程示例会替换当前表单内容；已打开的示例结果不会改变。") },
+            text = { Text("加载课程示例会替换当前表单内容；已保存的任务不会改变。") },
             confirmButton = { TextButton(onClick = {
                 model.loadExample(selected)
                 templateToConfirm = null
@@ -64,9 +64,9 @@ fun AssistantApp(model: AssistantViewModel = viewModel()) {
     Scaffold(
         containerColor = PageBackground,
         bottomBar = {
-            if (page == Page.HOME || page == Page.HISTORY || page == Page.SETTINGS) {
+            if (page == Page.HOME || page == Page.RUN || page == Page.HISTORY || page == Page.SETTINGS) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                    listOf(Triple(Page.HOME, "⌂", "首页"), Triple(Page.HISTORY, "≡", "历史"), Triple(Page.SETTINGS, "○", "我的"))
+                    listOf(Triple(Page.HOME, "⌂", "首页"), Triple(Page.RUN, "▷", "运行"), Triple(Page.HISTORY, "≡", "历史"), Triple(Page.SETTINGS, "○", "我的"))
                         .forEach { (target, icon, label) ->
                             NavigationBarItem(
                                 selected = page == target,
@@ -93,12 +93,13 @@ fun AssistantApp(model: AssistantViewModel = viewModel()) {
                         hasSession = model.results.isNotEmpty(),
                         onResume = { go(Page.WORKSPACE) },
                     )
-                    Page.TASK -> TaskScreen(model, onBack = ::back, onRun = { model.runExample { go(Page.WORKSPACE) } }, onResume = { go(Page.WORKSPACE) })
-                    Page.WORKSPACE -> WorkspaceScreen(model, onBack = ::back, onCode = { go(Page.CODE) }, onNew = { go(Page.TASK) })
-                    Page.CODE -> CodeScreen(model, onBack = ::back, onDebug = { go(Page.DEBUG) })
+                    Page.TASK -> TaskScreen(model, onBack = ::back, onRun = { model.submitTask { go(Page.WORKSPACE) } }, onResume = { go(Page.WORKSPACE) })
+                    Page.WORKSPACE -> WorkspaceScreen(model, onBack = ::back, onCode = { model.clearActionError(); go(Page.CODE) }, onNew = { go(Page.TASK) })
+                    Page.CODE -> CodeScreen(model, onBack = ::back, onDebug = { model.clearActionError(); go(Page.DEBUG) })
                     Page.DEBUG -> DebugScreen(model, onBack = ::back)
-                    Page.HISTORY -> HistoryScreen(model, onResume = { go(Page.WORKSPACE) }, onNew = { go(Page.TASK) })
-                    Page.SETTINGS -> SettingsScreen()
+                    Page.RUN -> RunnerScreen(model, onSettings = { go(Page.SETTINGS) })
+                    Page.HISTORY -> HistoryScreen(model, onOpen = { record -> model.openRecord(record); go(Page.WORKSPACE) }, onNew = { go(Page.TASK) })
+                    Page.SETTINGS -> SettingsScreen(model)
                 }
             }
         }

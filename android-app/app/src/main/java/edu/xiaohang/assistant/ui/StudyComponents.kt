@@ -74,7 +74,7 @@ fun NumberBadge(text: String, background: Color = BlueSoft, foreground: Color = 
 }
 
 @Composable
-fun DemoNotice(text: String = "界面示例 · 未调用模型，内容不针对你的输入生成") {
+fun InfoNotice(text: String) {
     Row(
         modifier = Modifier.fillMaxWidth().background(BlueSoft, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

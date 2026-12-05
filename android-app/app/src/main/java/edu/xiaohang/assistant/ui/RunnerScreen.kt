@@ -1,0 +1,128 @@
+package edu.xiaohang.assistant.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import edu.xiaohang.assistant.data.TaskRecord
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private data class CodeVersion(val label: String, val code: String)
+
+private fun codeVersions(record: TaskRecord): List<CodeVersion> {
+    val versions = mutableListOf<CodeVersion>()
+    fun stage(role: String): String = try {
+        val result = record.stages.lastOrNull { it.roleCode == role && it.status == "succeeded" }
+        if (result == null) "" else JSONObject(result.raw).optString("code")
+    } catch (_: Exception) { "" }
+    stage("reviser").takeIf { it.isNotBlank() }?.let { versions.add(CodeVersion("修改版", it)) }
+    stage("generator").takeIf { it.isNotBlank() }?.let { versions.add(CodeVersion("生成版", it)) }
+    record.input.existingCode.takeIf { it.isNotBlank() }?.let { versions.add(CodeVersion("原始代码", it)) }
+    return versions
+}
+
+@Composable
+fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit) {
+    var showHistory by remember { mutableStateOf(false) }
+    var selectedRecord by remember { mutableStateOf<TaskRecord?>(null) }
+    var pendingImport by remember { mutableStateOf<Pair<TaskRecord, CodeVersion>?>(null) }
+    val editable = !model.busy && !model.actionBusy
+
+    PageHeader("编译与运行", "粘贴代码，或从本机历史任务导入。")
+    InfoNotice("C 代码会先编译再运行，Python 代码直接运行。执行依赖已启动的服务和 Docker 容器，不需要配置模型。")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("C", "Python").forEach { language ->
+            FilterChip(selected = model.runnerLanguage == language, onClick = {
+                model.runnerLanguage = language; model.clearRunnerResult()
+            }, label = { Text(language) }, enabled = editable)
+        }
+    }
+    OutlinedTextField(
+        value = model.runnerCode,
+        onValueChange = { model.runnerCode = it; model.clearRunnerResult() },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("代码") },
+        placeholder = { Text("在此输入或粘贴代码") },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        minLines = 8,
+        maxLines = 16,
+        enabled = editable,
+    )
+    SecondaryAction("从历史任务导入", onClick = { model.refreshHistory(); showHistory = true }, enabled = editable)
+    StudyField(value = model.runnerStdin, onValueChange = { model.runnerStdin = it; model.clearRunnerResult() }, label = "标准输入（选填）", placeholder = "输入程序运行时需要的数据", lines = 2, enabled = editable)
+    PrimaryAction(if (model.actionBusy) "正在运行…" else "编译并运行", onClick = model::runStandaloneCode, enabled = editable)
+    model.runnerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    model.runnerResult?.let { result ->
+        StudyCard {
+            Text(when (result.status) { "timeout" -> "执行超时"; "output_limit" -> "输出超出限制"; else -> "执行结束 · 退出码 ${result.exitCode}" }, fontWeight = FontWeight.Bold)
+            Text("标准输出：\n${result.stdout.ifBlank { "（空）" }}", fontFamily = FontFamily.Monospace)
+            if (result.stderr.isNotBlank()) Text("错误输出：\n${result.stderr}", fontFamily = FontFamily.Monospace)
+            Text(result.limits, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+    }
+    TextButton(onClick = onSettings) { Text("配置服务地址和令牌 ›") }
+    Text("当前编辑内容仅保留在本次应用会话中；导入或修改不会更改历史任务。", color = Muted, style = MaterialTheme.typography.bodySmall)
+
+    if (showHistory) AlertDialog(
+        onDismissRequest = { showHistory = false },
+        title = { Text("选择历史任务") },
+        text = {
+            val available = model.records.filter { codeVersions(it).isNotEmpty() }
+            if (available.isEmpty()) Text("暂无包含代码的历史任务。")
+            else Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                available.forEach { record ->
+                    val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(record.updated))
+                    TextButton(onClick = { selectedRecord = record; showHistory = false }) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(record.input.requirement, maxLines = 2)
+                            Text("${record.input.language} · $date", style = MaterialTheme.typography.bodySmall, color = Muted)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showHistory = false }) { Text("关闭") } },
+    )
+    selectedRecord?.let { record -> AlertDialog(
+        onDismissRequest = { selectedRecord = null },
+        title = { Text("选择代码版本") },
+        text = { Column {
+            codeVersions(record).forEach { version ->
+                TextButton(onClick = {
+                    selectedRecord = null
+                    if (model.runnerCode.isNotBlank() || model.runnerStdin.isNotBlank()) pendingImport = record to version
+                    else model.importRunnerCode(record.input.language, version.code)
+                }) { Text(version.label) }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { selectedRecord = null }) { Text("取消") } },
+    ) }
+    pendingImport?.let { (record, version) -> AlertDialog(
+        onDismissRequest = { pendingImport = null },
+        title = { Text("替换当前代码？") },
+        text = { Text("导入会替换运行页面中的代码和标准输入，不会修改历史任务。") },
+        confirmButton = { TextButton(onClick = { model.importRunnerCode(record.input.language, version.code); pendingImport = null }) { Text("导入") } },
+        dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("取消") } },
+    ) }
+}

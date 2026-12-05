@@ -51,7 +51,7 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2A4AAC)),
         ) { Text("开始新任务  →", fontWeight = FontWeight.Bold) }
     }
-    DemoNotice("当前为界面演示，尚未接入模型和任务保存。")
+    InfoNotice("提交任务需要连接已配置模型的服务。代码运行需要额外的隔离环境。")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         SectionHeading("从课程练习开始", "选择一个示例，内容可在提交前编辑")
     }
@@ -80,8 +80,8 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
         TextButton(onClick = onHistory) { Text("查看历史 ›") }
     }
     StudyCard {
-        Text(if (hasSession) "本次的界面示例" else "还没有保存的任务", fontWeight = FontWeight.SemiBold, color = Ink)
-        Text(if (hasSession) "可继续查看本次示例；关闭应用后不会保存。" else "从一个编程问题开始，任务记录将在后续接入。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(if (hasSession) "当前学习任务" else "开始你的第一个任务", fontWeight = FontWeight.SemiBold, color = Ink)
+        Text(if (hasSession) "继续查看当前任务的分析与代码。" else "提交任务后可在历史中查看记录。", color = Muted, style = MaterialTheme.typography.bodySmall)
         if (hasSession) TextButton(onClick = onResume) { Text("继续查看 ›") }
     }
 }
@@ -90,7 +90,7 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
 fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit, onResume: () -> Unit) {
     var showExtra by rememberSaveable { mutableStateOf(false) }
     PageHeader("新建编程任务", "把问题说清楚，后续就能更有针对性地分析。", onBack)
-    DemoNotice("演示模式：填写内容仅保留在当前会话，查看的是预置示例。")
+    InfoNotice("任务内容将发送至所配置的模型服务，请勿填写密钥等敏感信息。")
     SectionHeading("选择编程语言", "首版面向本科 C 语言与 Python 课程")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         listOf("C", "Python").forEach { language ->
@@ -116,15 +116,15 @@ fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit,
         value = model.examples, onValueChange = { model.examples = it },
         label = "输入输出示例（选填）", placeholder = "例如：输入 3 1 5 2，输出 5", lines = 3, enabled = !model.busy,
     )
-    SectionHeading("阅读偏好", "仅控制示例代码的初始展示方式")
+    SectionHeading("阅读偏好", "仅控制代码的初始展示方式")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = model.showThoughtFirst, onClick = { model.showThoughtFirst = true }, label = { Text("先看思路") }, enabled = !model.busy)
         FilterChip(selected = !model.showThoughtFirst, onClick = { model.showThoughtFirst = false }, label = { Text("直接看代码") }, enabled = !model.busy)
     }
     model.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-    PrimaryAction(if (model.busy) "正在打开…" else "查看示例流程  →", onClick = onRun, enabled = !model.busy)
-    if (model.results.isNotEmpty()) SecondaryAction("继续查看上次示例", onClick = onResume, enabled = !model.busy)
-    Text("提交后不会调用 AI；当前固定示例不分析以上输入。", style = MaterialTheme.typography.bodySmall, color = Muted)
+    PrimaryAction(if (model.busy) "任务进行中…" else "开始分析  →", onClick = onRun, enabled = !model.busy && !model.actionBusy)
+    if (model.results.isNotEmpty()) SecondaryAction("继续查看当前任务", onClick = onResume)
+    Text("生成内容需自行检查；应用不会自动执行代码。", style = MaterialTheme.typography.bodySmall, color = Muted)
 }
 
 @Composable
