@@ -1,0 +1,106 @@
+package edu.xiaohang.assistant.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+
+private enum class Page { HOME, TASK, WORKSPACE, CODE, DEBUG, HISTORY, SETTINGS }
+
+@Composable
+fun AssistantApp(model: AssistantViewModel = viewModel()) {
+    var pageName by rememberSaveable { mutableStateOf(Page.HOME.name) }
+    var templateToConfirm by rememberSaveable { mutableStateOf<String?>(null) }
+    val page = Page.valueOf(pageName)
+    fun go(target: Page) { pageName = target.name }
+    fun back() {
+        go(when (page) {
+            Page.WORKSPACE -> Page.TASK
+            Page.CODE -> Page.WORKSPACE
+            Page.DEBUG -> Page.CODE
+            else -> Page.HOME
+        })
+    }
+    fun selectTemplate(language: String) {
+        if (model.hasDraft()) templateToConfirm = language
+        else { model.loadExample(language); go(Page.TASK) }
+    }
+
+    BackHandler(enabled = page != Page.HOME) { back() }
+    templateToConfirm?.let { selected ->
+        AlertDialog(
+            onDismissRequest = { templateToConfirm = null },
+            title = { Text("替换当前输入？") },
+            text = { Text("加载课程示例会替换当前表单内容；已打开的示例结果不会改变。") },
+            confirmButton = { TextButton(onClick = {
+                model.loadExample(selected)
+                templateToConfirm = null
+                go(Page.TASK)
+            }) { Text("加载示例") } },
+            dismissButton = { TextButton(onClick = { templateToConfirm = null }) { Text("保留输入") } },
+        )
+    }
+
+    Scaffold(
+        containerColor = PageBackground,
+        bottomBar = {
+            if (page == Page.HOME || page == Page.HISTORY || page == Page.SETTINGS) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    listOf(Triple(Page.HOME, "⌂", "首页"), Triple(Page.HISTORY, "≡", "历史"), Triple(Page.SETTINGS, "○", "我的"))
+                        .forEach { (target, icon, label) ->
+                            NavigationBarItem(
+                                selected = page == target,
+                                onClick = { go(target) },
+                                icon = { Text(icon, style = MaterialTheme.typography.titleLarge) },
+                                label = { Text(label) },
+                                colors = NavigationBarItemDefaults.colors(indicatorColor = BlueSoft, selectedIconColor = Blue, selectedTextColor = Blue),
+                            )
+                        }
+                }
+            }
+        },
+    ) { padding ->
+        key(page) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                when (page) {
+                    Page.HOME -> HomeScreen(
+                        onNew = { go(Page.TASK) },
+                        onTemplate = ::selectTemplate,
+                        onHistory = { go(Page.HISTORY) },
+                        hasSession = model.results.isNotEmpty(),
+                        onResume = { go(Page.WORKSPACE) },
+                    )
+                    Page.TASK -> TaskScreen(model, onBack = ::back, onRun = { model.runExample { go(Page.WORKSPACE) } }, onResume = { go(Page.WORKSPACE) })
+                    Page.WORKSPACE -> WorkspaceScreen(model, onBack = ::back, onCode = { go(Page.CODE) }, onNew = { go(Page.TASK) })
+                    Page.CODE -> CodeScreen(model, onBack = ::back, onDebug = { go(Page.DEBUG) })
+                    Page.DEBUG -> DebugScreen(model, onBack = ::back)
+                    Page.HISTORY -> HistoryScreen(model, onResume = { go(Page.WORKSPACE) }, onNew = { go(Page.TASK) })
+                    Page.SETTINGS -> SettingsScreen()
+                }
+            }
+        }
+    }
+}
