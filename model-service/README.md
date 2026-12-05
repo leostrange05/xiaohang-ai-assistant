@@ -1,5 +1,7 @@
 # 模型与隔离执行服务
 
+**新版接入入口：** 三模式手机使用 `python -m xiaohang_service --port 8765`，配置、安装及环境变量说明见 [三种模型接入说明](../docs/model-access.md)。下面保留同学原标准库入口 `python app.py` 和隔离执行器的用法；该旧入口不提供三模式协议。新版复用原执行器，需要额外设置 `XH_RUNNER_ENABLED=true` 才开放执行。
+
 Python 标准库实现的本地服务，接收安卓端的角色请求，调用可配置的 OpenAI 兼容聊天接口；模型 API 密钥只放在服务端。默认监听 `127.0.0.1:8765`，不包含模型密钥或任何默认真实模型。
 
 ## 启动
@@ -44,9 +46,9 @@ docker build -t xiaohang-runner:local model-service/runner
 正常请求调用真实配置的模型，不自动回退到模拟结果。测试使用测试替身，不代表模型效果或真实调用已验证。
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -p test_service.py -v
 $env:XH_RUN_DOCKER_TESTS = '1'
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -p test_service.py -v
 ```
 
 第二次测试需要已运行的 Docker 和已构建的镜像，覆盖 C/Python 执行、编译错误、超时、输出上限和网络隔离。

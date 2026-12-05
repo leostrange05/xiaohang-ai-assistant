@@ -1,0 +1,10 @@
+{
+  "language": "Python",
+  "code": "values = [1, 2, 3]\nfor i in range(len(values) + 1):\n    print(values[i])",
+  "error_message": "IndexError: list index out of range，发生在 print(values[i])",
+  "test_output": "已输出 1、2、3，随后异常退出。",
+  "requirements": "依次输出列表中的每个整数。",
+  "constraints": ["不使用第三方库", "尽量少修改原代码"],
+  "max_tokens": 1024,
+  "temperature": 0.2
+}

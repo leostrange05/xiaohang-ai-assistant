@@ -1,0 +1,24 @@
+{
+  "success": true,
+  "request_id": "contract-debug",
+  "role": "debugger",
+  "source": "mock",
+  "model": "mock-v1",
+  "content": "{\"diagnosis\":\"[模拟] 这是固定联调数据，尚未调用模型诊断代码。\",\"evidence\":[\"[模拟] 本模式只验证请求和响应链路，不判断代码错误。\"],\"suggestions\":[\"[模拟] 配置真实 API 后重新验证调试能力。\"],\"verification_steps\":[\"[模拟] 用已知错误及测试用例核对真实模型结果。\"],\"suggested_code\":null}",
+  "finish_reason": "completed",
+  "usage": null,
+  "code_executed": false,
+  "feedback": {
+    "diagnosis": "[模拟] 这是固定联调数据，尚未调用模型诊断代码。",
+    "evidence": [
+      "[模拟] 本模式只验证请求和响应链路，不判断代码错误。"
+    ],
+    "suggestions": [
+      "[模拟] 配置真实 API 后重新验证调试能力。"
+    ],
+    "verification_steps": [
+      "[模拟] 用已知错误及测试用例核对真实模型结果。"
+    ],
+    "suggested_code": null
+  }
+}

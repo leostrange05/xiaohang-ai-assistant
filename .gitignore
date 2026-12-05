@@ -21,8 +21,10 @@ Thumbs.db
 __pycache__/
 *.py[cod]
 .venv/
+.venv-local/
 venv/
 .pytest_cache/
+.ruff_cache/
 
 # Local secrets and runtime data
 .env
@@ -36,6 +38,9 @@ venv/
 *.sqlite
 *.sqlite3
 logs/
+*.log
+model-service/local_review/results/
+model-service/local_review/deployment.json
 
 # Downloaded model weights and checkpoints
 *.gguf

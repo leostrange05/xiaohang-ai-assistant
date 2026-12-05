@@ -1,0 +1,9 @@
+{
+  "role": "analyst",
+  "language": "Python",
+  "instruction": "分析需求：实现一个返回整数列表最大值的函数，说明输入输出和空列表处理。",
+  "context": "",
+  "constraints": ["不使用第三方库", "说明边界情况"],
+  "max_tokens": 1024,
+  "temperature": 0.2
+}
