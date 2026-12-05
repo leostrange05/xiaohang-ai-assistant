@@ -1,0 +1,126 @@
+package edu.xiaohang.assistant.connections
+
+import android.content.Context
+import edu.xiaohang.assistant.BuildConfig
+import edu.xiaohang.assistant.network.ExecutionResult
+import edu.xiaohang.assistant.network.ModelRequest
+import edu.xiaohang.assistant.network.ModelResponse
+import edu.xiaohang.assistant.network.ModelServiceClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
+import java.util.UUID
+
+data class AccessCapabilities(val cloudConfigured: Boolean, val hybridConfigured: Boolean,
+                              val cloudModel: String?, val reviewModel: String?, val runnerEnabled: Boolean)
+
+class AccessClient(private val config: AccessConfig, private val http: JsonTransport = JsonTransport()) : ModelServiceClient {
+    override suspend fun request(request: ModelRequest): ModelResponse = request(request, 2048)
+
+    suspend fun request(request: ModelRequest, maxTokens: Int): ModelResponse {
+        config.validate(BuildConfig.DEBUG)
+        if (request.language !in setOf("C", "Python") || request.context.length > 48000 ||
+            request.instruction.length > 8000 || maxTokens !in 64..8192) {
+            throw AccessFailure("invalid_request", "语言、上下文长度或输出上限无效")
+        }
+        return if (config.mode == AccessMode.CUSTOM) direct(request, maxTokens) else computer(request, maxTokens)
+    }
+
+    private suspend fun direct(request: ModelRequest, maxTokens: Int): ModelResponse {
+        if (config.apiModel.isBlank() || config.apiKey.isBlank()) throw AccessFailure("not_configured", "请先填写模型 ID 和 API Key")
+        val deepseek = endpoint(config.apiBaseUrl, "chat/completions", BuildConfig.DEBUG).host == "api.deepseek.com"
+        val payload = AgentContract.completionPayload(config, request, maxTokens)
+        val response = http.send(config.apiBaseUrl, "chat/completions", config.apiKey, payload)
+        try {
+            val choice = response.getJSONArray("choices").getJSONObject(0)
+            if (choice.opt("finish_reason") != "stop") throw AccessFailure("incomplete_output", "模型回答被截断、拒绝或未正常结束", true)
+            val content = choice.getJSONObject("message").opt("content") as? String
+            if (content.isNullOrBlank()) throw AccessFailure("empty_output", "模型没有返回最终答案", true)
+            val model = (response.opt("model") as? String)?.takeIf { it.isNotBlank() } ?: config.apiModel
+            val meta = metadata(request.role, if (deepseek) "deepseek" else "compatible", model,
+                UUID.randomUUID().toString(), response.optJSONObject("usage"))
+            val result = AgentContract.parse(request.role, content).put("_xh_meta", meta)
+            return ModelResponse(result.toString(), "completed")
+        } catch (_: JSONException) { throw AccessFailure("invalid_response", "供应商响应不符合 Chat Completions 格式", true) }
+    }
+
+    private suspend fun computer(request: ModelRequest, maxTokens: Int): ModelResponse {
+        // Validate role/context before sending; raw API URLs and provider keys are never sent here.
+        AgentContract.messages(request)
+        val payload = JSONObject().put("role", request.role).put("language", request.language)
+            .put("instruction", request.instruction).put("context", request.context)
+            .put("profile", config.mode.wire).put("max_tokens", maxTokens)
+        val response = http.send(config.computerBaseUrl, "v1/agent", config.computerToken, payload, computer = true)
+        try {
+            val expectedProvider = if (config.mode == AccessMode.HYBRID && request.role == "reviewer") "finetuned_4b" else "deepseek"
+            if (response.opt("success") != true || response.opt("source") != "model" ||
+                response.opt("profile") != config.mode.wire || response.opt("provider") != expectedProvider ||
+                response.opt("role") != request.role || response.opt("code_executed") != false) {
+                throw AccessFailure("wrong_route", "电脑返回的来源与当前模式不符，请核对服务版本和模型配置")
+            }
+            if (response.opt("finish_reason") != "completed") throw AccessFailure("incomplete_output", "电脑模型返回了不完整回答", true)
+            val model = requiredString(response, "model")
+            val meta = metadata(request.role, expectedProvider, model, requiredString(response, "request_id"), response.optJSONObject("usage"))
+            val result = AgentContract.parse(request.role, requiredString(response, "content")).put("_xh_meta", meta)
+            return ModelResponse(result.toString(), "completed")
+        } catch (_: JSONException) { throw AccessFailure("invalid_response", "电脑返回的结果格式无效，请核对服务版本", true) }
+    }
+
+    private fun requiredString(json: JSONObject, key: String): String =
+        (json.get(key) as? String)?.takeIf { it.isNotBlank() } ?: throw JSONException("Invalid field")
+
+    private fun metadata(role: String, provider: String, model: String, requestId: String, usage: JSONObject?): JSONObject =
+        JSONObject().put("mode", config.mode.wire).put("role", role).put("provider", provider)
+            .put("model", model).put("source", "model").put("request_id", requestId)
+            .put("usage", sanitizedUsage(usage) ?: JSONObject.NULL).put("code_executed", false)
+
+    private fun sanitizedUsage(usage: JSONObject?): JSONObject? {
+        if (usage == null) return null
+        val fields = listOf("prompt_tokens", "completion_tokens", "total_tokens")
+        val result = JSONObject()
+        for (field in fields) {
+            val value = usage.opt(field)
+            if (value !is Int && value !is Long) return null
+            if ((value as Number).toLong() < 0) return null
+            result.put(field, value)
+        }
+        return result
+    }
+
+    suspend fun capabilities(): AccessCapabilities {
+        val response = http.send(config.computerBaseUrl, "v1/capabilities", config.computerToken, computer = true)
+        if (response.opt("success") != true || response.opt("protocol") != "xiaohang-access-v1") {
+            throw AccessFailure("service_version", "电脑服务尚不支持三种接入方式，请使用 C 的新版启动入口")
+        }
+        try {
+            return AccessCapabilities(response.getBoolean("cloud_configured"), response.getBoolean("hybrid_configured"),
+                (response.opt("cloud_model") as? String), (response.opt("review_model") as? String), response.getBoolean("runner_enabled"))
+        } catch (_: JSONException) { throw AccessFailure("invalid_response", "电脑配置检查返回了无效结果") }
+    }
+
+    override suspend fun execute(language: String, code: String, stdin: String): ExecutionResult {
+        if (config.computerBaseUrl.isBlank()) throw AccessFailure("runner_unconfigured", "代码运行仍需电脑隔离服务；自主接入的模型调用不依赖它")
+        val body = http.send(config.computerBaseUrl, "v1/execute", config.computerToken,
+            JSONObject().put("language", language).put("code", code).put("stdin", stdin), computer = true)
+        if (body.opt("success") != true) throw AccessFailure("execution_failed", "隔离执行服务未返回成功结果")
+        val limits = body.optJSONObject("limits")
+        return ExecutionResult(body.optString("status"), body.optString("stdout"), body.optString("stderr"),
+            if (body.isNull("exit_code")) null else body.getInt("exit_code"),
+            if (limits == null) "" else "时间 ${limits.optInt("timeout_seconds")} 秒 · 内存 ${limits.optInt("memory_mb")} MB · 网络关闭")
+    }
+}
+
+object AccessClientFactory {
+    /** Lazy per-workflow snapshot: changing mode later cannot mix routes within a running workflow. */
+    fun create(context: Context, serviceUrl: String, serviceToken: String): ModelServiceClient = object : ModelServiceClient {
+        private val delegate by lazy {
+            val saved = AccessStore(context.applicationContext).load(serviceUrl)
+            val config = saved.copy(computerBaseUrl = serviceUrl,
+                computerToken = serviceToken.ifEmpty { saved.computerToken })
+            AccessClient(config)
+        }
+        override suspend fun request(request: ModelRequest): ModelResponse = withContext(Dispatchers.IO) { delegate.request(request) }
+        override suspend fun execute(language: String, code: String, stdin: String): ExecutionResult = withContext(Dispatchers.IO) { delegate.execute(language, code, stdin) }
+    }
+}

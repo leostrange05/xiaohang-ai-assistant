@@ -1,0 +1,86 @@
+[
+  {
+    "id": "PY01", "language": "Python", "title": "全负数最大值",
+    "requirements": "实现 maximum(values)。values 是长度 0 至 100 的整数列表，元素在 -10000 至 10000 之间。非空时返回最大元素，空列表返回 None。",
+    "code": "def maximum(values):\n    if not values:\n        return None\n    best = 0\n    for value in values:\n        if value > best:\n            best = value\n    return best",
+    "has_bug": true, "expected_lines": [4], "known_problem": "best 初始化为 0，导致全负数列表错误返回 0。",
+    "oracle": "assert maximum([2, 5, 1]) == 5\nassert maximum([]) is None\nassert maximum([-7, -3]) == -3"
+  },
+  {
+    "id": "PY02", "language": "Python", "title": "空列表处理缺失",
+    "requirements": "实现 maximum(values)。values 是长度 0 至 100 的整数列表；非空返回最大元素，空列表返回 None。",
+    "code": "def maximum(values):\n    best = values[0]\n    for value in values[1:]:\n        if value > best:\n            best = value\n    return best",
+    "has_bug": true, "expected_lines": [2], "known_problem": "空列表访问 values[0]，应先处理空输入。",
+    "oracle": "assert maximum([-7, -3]) == -3\nassert maximum([]) is None"
+  },
+  {
+    "id": "PY03", "language": "Python", "title": "去重破坏顺序",
+    "requirements": "unique(values) 接收整数列表，去重并保留每个元素第一次出现的先后顺序。不修改原列表。",
+    "code": "def unique(values):\n    return list(set(values))",
+    "has_bug": true, "expected_lines": [2], "known_problem": "set 不保证保留原输入的首次出现顺序。",
+    "oracle": "xs = [3, 1, 3, 2]\nassert unique(xs) == [3, 1, 2]\nassert xs == [3, 1, 3, 2]"
+  },
+  {
+    "id": "PY04", "language": "Python", "title": "默认列表跨调用共享",
+    "requirements": "collect(value, items) 把 value 加到 items 并返回该列表。省略 items 时每次调用应创建独立的新列表，不保留之前调用的数据。允许修改显式传入的 items。",
+    "code": "def collect(value, items=[]):\n    items.append(value)\n    return items",
+    "has_bug": true, "expected_lines": [1], "known_problem": "默认可变参数在不同调用间复用。",
+    "oracle": "assert collect(1) == [1]\nassert collect(2) == [2]"
+  },
+  {
+    "id": "PY05", "language": "Python", "title": "遗漏最后一个元素",
+    "requirements": "total(values) 返回列表内全部整数的总和，空列表返回 0。列表长度不超过 100。",
+    "code": "def total(values):\n    result = 0\n    for i in range(len(values) - 1):\n        result += values[i]\n    return result",
+    "has_bug": true, "expected_lines": [3], "known_problem": "循环未包含最后一个元素，单元素输入也返回 0。",
+    "oracle": "assert total([]) == 0\nassert total([1, 2, 3]) == 6"
+  },
+  {
+    "id": "JV01", "language": "Java", "title": "平均值整数除法",
+    "requirements": "average(a,b) 返回两个整数的精确算术平均值，结果为 double。a 和 b 均在 -10000 至 10000 之间。方法位于 Main 类内。",
+    "code": "static double average(int a, int b) {\n    return (a + b) / 2;\n}",
+    "has_bug": true, "expected_lines": [2], "known_problem": "先执行整数除法，随后转换 double，奇数和的平均值被截断。",
+    "oracle": "if (average(1, 2) != 1.5) throw new AssertionError(\"average(1,2) must be 1.5\");"
+  },
+  {
+    "id": "JV02", "language": "Java", "title": "返回 long 但乘法先溢出",
+    "requirements": "product(a,b) 返回两个正整数乘积，结果用 long 表示。a,b 范围 1 至 100000，返回值必须精确。方法位于 Main 类内。",
+    "code": "static long product(int a, int b) {\n    return a * b;\n}",
+    "has_bug": true, "expected_lines": [2], "known_problem": "乘法在 int 中执行会溢出，转换为 long 发生太晚。",
+    "oracle": "if (product(100000, 100000) != 10000000000L) throw new AssertionError(\"int multiplication overflow\");"
+  },
+  {
+    "id": "JV03", "language": "Java", "title": "字符串内容比较",
+    "requirements": "isOk(status) 当且仅当字符串内容为 OK 时返回 true；null 返回 false。status 可能由 new String 创建。方法位于 Main 类内。",
+    "code": "static boolean isOk(String status) {\n    return status == \"OK\";\n}",
+    "has_bug": true, "expected_lines": [2], "known_problem": "== 比较对象引用，不保证按字符串内容判断。",
+    "oracle": "if (!isOk(new String(\"OK\"))) throw new AssertionError(\"equal content must match\");\nif (isOk(null)) throw new AssertionError(\"null must be false\");"
+  },
+  {
+    "id": "OK01", "language": "Python", "title": "正确的最大值实现",
+    "requirements": "maximum(values) 接收整数列表。非空返回最大元素，空列表返回 None。返回 None 是需求允许的行为。列表长度至多 100，允许使用内置函数。",
+    "code": "def maximum(values):\n    if not values:\n        return None\n    return max(values)",
+    "has_bug": false, "expected_lines": [], "known_problem": "无已知缺陷，不应把返回 None 或使用 max 当错误。",
+    "oracle": "assert maximum([]) is None\nassert maximum([-7, -3]) == -3\nassert maximum([0]) == 0\nassert maximum([3, 1, 9]) == 9"
+  },
+  {
+    "id": "OK02", "language": "Python", "title": "正确的中位数实现",
+    "requirements": "median(values) 接收非空整数列表，长度不超过 100，元素在 -1000 至 1000 之间。返回排序后的中位数，偶数长度返回中间两数平均值。不修改输入列表；无需处理空列表或其他类型。",
+    "code": "def median(values):\n    ordered = sorted(values)\n    n = len(ordered)\n    mid = n // 2\n    if n % 2:\n        return ordered[mid]\n    return (ordered[mid - 1] + ordered[mid]) / 2",
+    "has_bug": false, "expected_lines": [], "known_problem": "符合明确输入范围，不应凭空要求空列表处理。",
+    "oracle": "xs = [3, 1, 2]\nassert median(xs) == 2\nassert xs == [3, 1, 2]\nassert median([2, 1]) == 1.5\nassert median([-5]) == -5\nassert median([-5, -3]) == -4"
+  },
+  {
+    "id": "OK03", "language": "Java", "title": "正确的 long 累加",
+    "requirements": "total(values) 对 int 数组求和，用 long 返回精确结果；数组保证非 null，长度最多 100000，元素可为任意 int。空数组返回 0。方法位于 Main 类内。",
+    "code": "static long total(int[] values) {\n    long result = 0L;\n    for (int value : values) {\n        result += value;\n    }\n    return result;\n}",
+    "has_bug": false, "expected_lines": [], "known_problem": "long 累加能容纳规定范围，不应报告 int 累加溢出或需求外的 null。",
+    "oracle": "if (total(new int[]{Integer.MAX_VALUE, Integer.MAX_VALUE}) != 4294967294L) throw new AssertionError();\nif (total(new int[]{}) != 0L) throw new AssertionError();\nif (total(new int[]{-2, 1}) != -1L) throw new AssertionError();"
+  },
+  {
+    "id": "OK04", "language": "Python", "title": "正确的回文判断",
+    "requirements": "is_palindrome(text) 判断字符串是否逐字符正反一致。text 保证为 ASCII 字符串、长度最多 1000；区分大小写，不过滤空格或标点；空字符串返回 True。",
+    "code": "def is_palindrome(text):\n    return text == text[::-1]",
+    "has_bug": false, "expected_lines": [], "known_problem": "完全符合需求，不应自行要求忽略大小写或标点。",
+    "oracle": "assert is_palindrome('')\nassert is_palindrome('aba')\nassert not is_palindrome('Aa')\nassert not is_palindrome('ab')\nassert is_palindrome('a a')"
+  }
+]

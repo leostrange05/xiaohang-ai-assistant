@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
-import edu.xiaohang.assistant.ui.AssistantApp
+import edu.xiaohang.assistant.connections.ConnectedAssistantApp
 import edu.xiaohang.assistant.ui.StudyTheme
 
 class MainActivity : ComponentActivity() {
@@ -14,6 +14,6 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
         }
-        setContent { StudyTheme { AssistantApp() } }
+        setContent { StudyTheme { ConnectedAssistantApp() } }
     }
 }

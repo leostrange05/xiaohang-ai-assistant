@@ -10,7 +10,8 @@ import edu.xiaohang.assistant.BuildConfig
 import edu.xiaohang.assistant.data.TaskRecord
 import edu.xiaohang.assistant.data.TaskStore
 import edu.xiaohang.assistant.network.ExecutionResult
-import edu.xiaohang.assistant.network.HttpModelServiceClient
+import edu.xiaohang.assistant.connections.AccessClientFactory
+import edu.xiaohang.assistant.connections.AccessAttribution
 import edu.xiaohang.assistant.network.ModelRequest
 import edu.xiaohang.assistant.workflow.CourseExamples
 import edu.xiaohang.assistant.workflow.RealWorkflow
@@ -98,7 +99,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         refreshHistory()
     }
 
-    private fun client() = HttpModelServiceClient(serviceUrl, serviceToken)
+    private fun client() = AccessClientFactory.create(getApplication(), serviceUrl, serviceToken)
     fun saveSettings(url: String, token: String) {
         serviceUrl = url.trim().trimEnd('/')
         serviceToken = token.trim()
@@ -146,7 +147,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         if (busy || actionBusy) return
         if (requirement.isBlank()) { error = "请先描述你的编程问题"; return }
         if (listOf(requirement, constraints, existingCode, examples).any { it.length > 8000 }) { error = "单项内容请控制在 8000 字以内"; return }
-        if (serviceUrl.isBlank()) { error = "请先在“我的”中配置模型服务地址"; return }
         error = null; actionError = null
         submittedInput = TaskInput(requirement.trim(), language, constraints.trim(), existingCode, examples, showThoughtFirst)
         taskId = UUID.randomUUID().toString(); results = emptyStages(); rememberContext = true
@@ -187,7 +187,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 val response = client().request(ModelRequest("debugger", input.language, "根据代码和报错提供定位依据与修复建议", context))
-                debugResult = displayStage("debugger", validateStage("debugger", response.content))
+                debugResult = displayStage("debugger", validateStage("debugger", response.content)) + AccessAttribution.describe(response.content)
                 if (rememberContext) {
                     val previous = JSONArray(debugHistory)
                     val turns = JSONArray()

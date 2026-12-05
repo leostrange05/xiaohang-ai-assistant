@@ -1,0 +1,11 @@
+{
+  "success": true,
+  "request_id": "contract-generate",
+  "role": "generator",
+  "source": "mock",
+  "model": "mock-v1",
+  "content": "[模拟] 已接收 generator 阶段请求。这是固定联调响应，未调用真实模型。",
+  "finish_reason": "completed",
+  "usage": null,
+  "code_executed": false
+}
