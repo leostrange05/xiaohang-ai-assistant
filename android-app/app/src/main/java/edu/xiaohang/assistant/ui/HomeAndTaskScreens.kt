@@ -51,7 +51,7 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2A4AAC)),
         ) { Text("开始新任务  →", fontWeight = FontWeight.Bold) }
     }
-    InfoNotice("提交任务需要连接已配置模型的服务。代码运行需要额外的隔离环境。")
+    InfoNotice("提交任务需要连接模型服务。Python 可在本机隔离运行，C 运行需要电脑服务和 Docker。")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         SectionHeading("从课程练习开始", "选择一个示例，内容可在提交前编辑")
     }

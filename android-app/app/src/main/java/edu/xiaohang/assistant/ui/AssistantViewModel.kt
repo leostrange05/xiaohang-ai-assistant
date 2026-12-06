@@ -11,6 +11,7 @@ import edu.xiaohang.assistant.data.TaskRecord
 import edu.xiaohang.assistant.data.TaskStore
 import edu.xiaohang.assistant.data.DebugTurn
 import edu.xiaohang.assistant.network.ExecutionResult
+import edu.xiaohang.assistant.python.LocalPythonRunner
 import edu.xiaohang.assistant.connections.AccessClientFactory
 import edu.xiaohang.assistant.connections.AccessAttribution
 import edu.xiaohang.assistant.connections.AccessFailure
@@ -132,6 +133,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun client() = AccessClientFactory.create(getApplication(), serviceUrl, serviceToken)
+    private suspend fun runCode(language: String, code: String, stdin: String): ExecutionResult =
+        if (language.equals("Python", ignoreCase = true)) LocalPythonRunner(getApplication()).execute(code, stdin)
+        else client().execute(language, code, stdin)
     fun saveSettings(url: String, token: String) {
         serviceUrl = url.trim().trimEnd('/')
         serviceToken = token.trim()
@@ -269,7 +273,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         actionBusy = true; actionError = null; executionResult = null
         val stdin = executionStdin
         viewModelScope.launch {
-            try { executionResult = client().execute(input.language, code, stdin); executedCode = code; executedStdin = stdin }
+            try { executionResult = runCode(input.language, code, stdin); executedCode = code; executedStdin = stdin }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { actionError = executionError(e) }
             finally { actionBusy = false }
@@ -316,7 +320,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         actionBusy = true; clearRunnerResult()
         val language = runnerLanguage; val code = runnerCode; val stdin = runnerStdin
         viewModelScope.launch {
-            try { runnerResult = client().execute(language, code, stdin) }
+            try { runnerResult = runCode(language, code, stdin) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { runnerError = executionError(e) }
             finally { actionBusy = false }

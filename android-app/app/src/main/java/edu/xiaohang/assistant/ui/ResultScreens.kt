@@ -96,7 +96,7 @@ private fun stageCode(model: AssistantViewModel, role: String): String = try {
 fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, String, ExecutionResult?, String, String?) -> Unit) {
     PageHeader("代码与讲解", "查看模型生成的代码、解释和修改结果。", onBack)
     val input = model.submittedInput ?: return
-    InfoNotice("模型内容可能有误；仅在你主动点击后才会提交代码至隔离环境。")
+    InfoNotice("模型内容可能有误；代码仅在你主动点击后才会运行。Python 在本机执行，C 发送至电脑服务。")
     val explanation = model.results.firstOrNull { it.roleCode == "generator" && it.status == "succeeded" }?.content
     if (!explanation.isNullOrBlank()) StudyCard { Tag("生成思路", background = TealSoft, foreground = Teal); Text(explanation, color = Ink, lineHeight = 23.sp) }
     val generated = stageCode(model, "generator")
@@ -136,7 +136,7 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, 
             TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("复制代码", color = Color(0xFFBFD0FF)) }
         } else Text("代码已折叠，点击“展开”查看。", color = Color(0xFFB4C6E6), style = MaterialTheme.typography.bodySmall)
     }
-    SectionHeading("隔离编译与运行", "需服务端启动 Docker 并准备隔离镜像")
+    SectionHeading("隔离编译与运行", if (input.language.equals("Python", ignoreCase = true)) "Python 在本机隔离环境运行" else "C 需服务端启动 Docker 并准备隔离镜像")
     StudyField(value = model.executionStdin, onValueChange = { model.executionStdin = it; model.clearExecutionResult() }, label = "标准输入（选填）", placeholder = "为示例程序提供输入", lines = 2, enabled = !model.actionBusy)
     var compare by rememberSaveable { mutableStateOf(false) }
     var expected by rememberSaveable { mutableStateOf("") }

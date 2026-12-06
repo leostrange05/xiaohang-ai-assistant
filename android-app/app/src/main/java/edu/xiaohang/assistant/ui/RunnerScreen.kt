@@ -61,7 +61,7 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit, onDebug: (St
     }
 
     PageHeader("编译与运行", "粘贴代码，或从本机历史任务导入。")
-    InfoNotice("C 代码会先编译再运行，Python 代码直接运行。两种模式都需要扫码绑定电脑，并由电脑开启代码运行服务；高级模式调用模型无需绑定。")
+    InfoNotice("Python 在本机隔离环境运行，无需联网；C 需扫码绑定电脑并开启 Docker 运行服务。Python 不支持安装第三方包或访问设备文件。")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("C", "Python").forEach { language ->
             FilterChip(selected = model.runnerLanguage == language, onClick = {
