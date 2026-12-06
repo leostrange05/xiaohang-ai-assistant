@@ -26,9 +26,18 @@ ROLES = {
 }
 ROLE_GUIDANCE = {
     "analyst": "拆解题目的目标、输入输出与显式约束；缺少关键信息时列出待澄清项。",
-    "generator": "必须参考 previous_stages.analyst 的分析，生成符合题意的完整代码和面向本科生的解释；已有代码时保留题意。",
-    "reviewer": "检查 previous_stages.generator.code 与题目约束，逐项指出可定位的依据、原因和修改建议；没有发现时 issues 返回空数组。",
-    "reviser": "必须参考 previous_stages.reviewer 的审查意见和 generator 的代码，返回完整修订版并说明每项变化；无需修改时保留原代码。",
+    "generator": (
+        "参考 previous_stages.analyst 和题目要求，返回完整的生成版代码与面向本科生的解释。"
+        "有 existing_code 时，在 explanation 中说明从原始代码到生成版的实际改动及原因。没有原始代码时，说明实现思路。"
+    ),
+    "reviewer": (
+        "以 previous_stages.generator.code（生成版）为审查对象，按题目要求和约束检查。"
+        "给出定位、依据、原因和建议。生成版未发现问题时，issues 返回空数组。"
+    ),
+    "reviser": (
+        "以 previous_stages.generator.code（生成版）为修改基准，依据 previous_stages.reviewer.issues 返回完整的修改版。"
+        "changes 只列出从生成版到修改版的实际改动及对应的审查意见。没有需要处理的审查意见时，原样返回生成版代码，changes 返回空数组。"
+    ),
     "debugger": "必须结合 current_code 和 feedback；引用具体报错或代码作为依据，提供可能原因、修复建议与验证步骤。证据不足时 needs_more_info 设为 true。",
 }
 

@@ -87,8 +87,8 @@ OUTPUT_EXAMPLES = {
         "open_questions": [],
     },
     "generator": {
-        "code": "当前语言的完整代码",
-        "explanation": "实现思路",
+        "code": "完整的生成版代码",
+        "explanation": "实现思路，或相对原始代码的改动和原因",
         "key_points": [],
         "assumptions": [],
     },
@@ -102,7 +102,7 @@ OUTPUT_EXAMPLES = {
             }
         ]
     },
-    "reviser": {"code": "当前语言的完整代码", "changes": ["实际修改说明"]},
+    "reviser": {"code": "完整的修改版代码", "changes": ["依据审查意见对生成版所做的改动"]},
     "debugger": {
         "evidence": ["已有证据"],
         "possible_causes": [],

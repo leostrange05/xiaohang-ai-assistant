@@ -85,12 +85,12 @@ fun displayStage(role: String, obj: JSONObject): String {
         "generator" -> "思路：${text("explanation")}\n\n关键点：\n${array("key_points")}\n\n假设：\n${array("assumptions")}"
         "reviewer" -> {
             val issues = obj.optJSONArray("issues") ?: JSONArray()
-            if (issues.length() == 0) "本次审查未发现问题；这不代表代码一定正确。" else (0 until issues.length()).joinToString("\n\n") { i ->
+            if (issues.length() == 0) "本次审查在生成版中未发现问题。仍可运行测试核对结果。" else (0 until issues.length()).joinToString("\n\n") { i ->
                 val item = issues.optJSONObject(i)
                 if (item == null) "• ${issues.opt(i)}" else "位置：${item.optString("location")}\n依据：${item.optString("evidence")}\n原因：${item.optString("reason")}\n建议：${item.optString("suggestion")}"
             }
         }
-        "reviser" -> "修改说明：\n${array("changes")}"
+        "reviser" -> array("changes").ifBlank { "模型未列出相对生成版的改动。" }
         "debugger" -> "定位依据：\n${array("evidence")}\n\n可能原因：\n${array("possible_causes")}\n\n修复建议：\n${array("suggestions")}\n\n验证步骤：\n${array("verification_steps")}" + if (obj.optBoolean("needs_more_info")) "\n\n信息不足，请补充代码或完整报错。" else ""
         else -> ""
     }

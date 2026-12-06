@@ -63,7 +63,16 @@ fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () ->
                 }
                 TextButton(onClick = { selectedStage = if (selectedStage == index) -1 else index }) { Text(if (selectedStage == index) "收起" else "查看") }
             }
-            if (selectedStage == index) Text(stage.content.ifBlank { "等待前一阶段完成。" }, color = Ink, style = MaterialTheme.typography.bodyMedium, lineHeight = 22.sp)
+            if (selectedStage == index) {
+                val versionDescription = when (stage.roleCode) {
+                    "generator" -> if (input.existingCode.isNotBlank()) "从原始代码到生成版" else "根据题目要求产出生成版"
+                    "reviewer" -> "审查对象为生成版"
+                    "reviser" -> "从生成版到修改版，依据审查意见"
+                    else -> null
+                }
+                versionDescription?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                Text(stage.content.ifBlank { "等待前一阶段完成。" }, color = Ink, style = MaterialTheme.typography.bodyMedium, lineHeight = 22.sp)
+            }
         }
     }
     model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -98,11 +107,17 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, 
     val input = model.submittedInput ?: return
     InfoNotice("模型内容可能有误；代码仅在你主动点击后才会运行。Python 在本机执行，C 发送至电脑服务。")
     val explanation = model.results.firstOrNull { it.roleCode == "generator" && it.status == "succeeded" }?.content
-    if (!explanation.isNullOrBlank()) StudyCard { Tag("生成思路", background = TealSoft, foreground = Teal); Text(explanation, color = Ink, lineHeight = 23.sp) }
+    if (!explanation.isNullOrBlank()) StudyCard {
+        Tag(if (input.existingCode.isNotBlank()) "原始代码 → 生成版" else "生成思路", background = TealSoft, foreground = Teal)
+        Text(explanation, color = Ink, lineHeight = 23.sp)
+    }
     val generated = stageCode(model, "generator")
     val revised = stageCode(model, "reviser")
     val revisionNotes = model.results.lastOrNull { it.roleCode == "reviser" && it.status == "succeeded" }?.content
-    if (!revisionNotes.isNullOrBlank()) StudyCard { Tag("修改说明"); Text(revisionNotes, color = Ink, lineHeight = 22.sp) }
+    if (!revisionNotes.isNullOrBlank()) StudyCard {
+        Tag("生成版 → 修改版")
+        Text(revisionNotes, color = Ink, lineHeight = 22.sp)
+    }
     var selectedCode by rememberSaveable { mutableStateOf(if (revised.isNotBlank()) "revised" else if (generated.isNotBlank()) "generated" else "original") }
     var codeVisible by rememberSaveable { mutableStateOf(!input.showThoughtFirst) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -122,7 +137,7 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, 
                     CodeViewer(contents, input.language)
                 }
             }
-            Text("对照展示完整版本；请结合上方修改说明自行检查。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("请结合上方“生成版 → 修改版”的说明核对这两个版本。", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
     val clipboard = LocalClipboardManager.current

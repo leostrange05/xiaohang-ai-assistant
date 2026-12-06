@@ -26,16 +26,19 @@ object AgentContract {
     )
     private val guidance = mapOf(
         "analyst" to "拆解题目的目标、输入输出与显式约束；缺少信息时列出待澄清项。",
-        "generator" to "参考 previous_stages.analyst，返回完整代码与面向本科生的解释。",
-        "reviewer" to "检查 previous_stages.generator.code 与题目约束；给出定位、依据、原因和建议，无发现时 issues 为 []。",
-        "reviser" to "依据 previous_stages.reviewer 修改 generator 的代码，返回完整代码与修改说明；无需修改时保留代码。",
+        "generator" to ("参考 previous_stages.analyst 和题目要求，返回完整的生成版代码与面向本科生的解释。" +
+            "有 existing_code 时，在 explanation 中说明从原始代码到生成版的实际改动及原因。没有原始代码时，说明实现思路。"),
+        "reviewer" to ("以 previous_stages.generator.code（生成版）为审查对象，按题目要求和约束检查。" +
+            "给出定位、依据、原因和建议。生成版未发现问题时，issues 返回空数组。"),
+        "reviser" to ("以 previous_stages.generator.code（生成版）为修改基准，依据 previous_stages.reviewer.issues 返回完整的修改版。" +
+            "changes 只列出从生成版到修改版的实际改动及对应的审查意见。没有需要处理的审查意见时，原样返回生成版代码，changes 返回空数组。"),
         "debugger" to "结合 current_code 和 feedback 给出依据、可能原因、建议与验证步骤；信息不足时 needs_more_info 为 true。",
     )
     private val outputExamples = mapOf(
         "analyst" to """{"goal":"当前任务的目标","inputs_outputs":"输入：输入说明；输出：输出说明","constraints":[],"open_questions":[]}""",
-        "generator" to """{"code":"当前语言的完整代码","explanation":"实现思路","key_points":[],"assumptions":[]}""",
+        "generator" to """{"code":"完整的生成版代码","explanation":"实现思路，或相对原始代码的改动和原因","key_points":[],"assumptions":[]}""",
         "reviewer" to """{"issues":[{"location":"具体位置","evidence":"代码依据","reason":"问题原因","suggestion":"修改建议"}]}""",
-        "reviser" to """{"code":"当前语言的完整代码","changes":["实际修改说明"]}""",
+        "reviser" to """{"code":"完整的修改版代码","changes":["依据审查意见对生成版所做的改动"]}""",
         "debugger" to """{"evidence":["已有证据"],"possible_causes":[],"suggestions":[],"verification_steps":[],"needs_more_info":true}""",
     )
 
