@@ -25,9 +25,11 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
         if (!config.paired) throw AccessFailure("pairing_required", "请先扫码绑定电脑")
         val result = http.send(config.computerBaseUrl, "v1/device", config.computerToken,
             computer = true, certificatePin = config.computerFingerprint)
-        val device = result.getJSONObject("device")
-        val policy = DevicePolicy.parse(device, result.getJSONObject("capabilities")
-            .optBoolean(device.getString("profile") + "_configured"))
+        val device = result.optJSONObject("device")
+            ?: throw AccessFailure("invalid_device_policy", "电脑返回的授权信息不完整，请检查电脑服务版本")
+        val capabilities = result.optJSONObject("capabilities")
+            ?: throw AccessFailure("invalid_device_policy", "电脑返回的授权信息不完整，请检查电脑服务版本")
+        val policy = DevicePolicy.parse(device, capabilities.optBoolean(device.optString("profile") + "_configured"))
         if (policy.id != config.deviceId) throw AccessFailure("wrong_device", "电脑返回的设备身份不符，请重新扫码")
         return policy
     }

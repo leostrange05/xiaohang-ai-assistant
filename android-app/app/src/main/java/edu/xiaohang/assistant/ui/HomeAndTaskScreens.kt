@@ -55,24 +55,22 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         SectionHeading("从课程练习开始", "选择一个示例，内容可在提交前编辑")
     }
-    StudyCard {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberBadge("C", background = BlueSoft)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(CourseExamples.C_TITLE, fontWeight = FontWeight.Bold, color = Ink)
-                Text("数组与循环 · 处理边界情况", color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(onClick = { onTemplate("C") }) { Text("试试看 ›") }
+    var exampleLanguage by rememberSaveable { mutableStateOf("C") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("C", "Python").forEach { language ->
+            FilterChip(selected = exampleLanguage == language, onClick = { exampleLanguage = language }, label = { Text(language) })
         }
     }
-    StudyCard {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberBadge("Py", background = TealSoft, foreground = Teal)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(CourseExamples.PYTHON_TITLE, fontWeight = FontWeight.Bold, color = Ink)
-                Text("列表与函数 · 理解空输入", color = Muted, style = MaterialTheme.typography.bodySmall)
+    CourseExamples.exercises.filter { it.language == exampleLanguage }.forEach { exercise ->
+        StudyCard {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NumberBadge(if (exercise.language == "C") "C" else "Py", background = if (exercise.language == "C") BlueSoft else TealSoft)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(exercise.title, fontWeight = FontWeight.Bold, color = Ink)
+                    Text(exercise.topic, color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { onTemplate(exercise.id) }) { Text("试试看 ›") }
             }
-            TextButton(onClick = { onTemplate("Python") }) { Text("试试看 ›") }
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

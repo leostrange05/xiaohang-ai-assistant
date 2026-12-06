@@ -36,6 +36,7 @@ fun AssistantApp(
     onConnectionSettings: (() -> Unit)? = null,
 ) {
     var pageName by rememberSaveable { mutableStateOf(Page.HOME.name) }
+    var debugReturnPage by rememberSaveable { mutableStateOf(Page.CODE.name) }
     var templateToConfirm by rememberSaveable { mutableStateOf<String?>(null) }
     val page = Page.valueOf(pageName)
     fun go(target: Page) { pageName = target.name }
@@ -43,7 +44,7 @@ fun AssistantApp(
         go(when (page) {
             Page.WORKSPACE -> Page.TASK
             Page.CODE -> Page.WORKSPACE
-            Page.DEBUG -> Page.CODE
+            Page.DEBUG -> Page.valueOf(debugReturnPage)
             else -> Page.HOME
         })
     }
@@ -108,9 +109,13 @@ fun AssistantApp(
                     )
                     Page.TASK -> TaskScreen(model, onBack = ::back, onRun = { model.submitTask { go(Page.WORKSPACE) } }, onResume = { go(Page.WORKSPACE) })
                     Page.WORKSPACE -> WorkspaceScreen(model, onBack = ::back, onCode = { model.clearActionError(); go(Page.CODE) }, onNew = { go(Page.TASK) })
-                    Page.CODE -> CodeScreen(model, onBack = ::back, onDebug = { model.clearActionError(); go(Page.DEBUG) })
+                    Page.CODE -> CodeScreen(model, onBack = ::back, onDebug = { code, label, result, stdin, expected ->
+                        model.prepareTaskDebug(code, label, result, stdin, expected); debugReturnPage = Page.CODE.name; go(Page.DEBUG)
+                    })
                     Page.DEBUG -> DebugScreen(model, onBack = ::back)
-                    Page.RUN -> RunnerScreen(model, onSettings = onConnectionSettings ?: { go(Page.SETTINGS) })
+                    Page.RUN -> RunnerScreen(model, onSettings = onConnectionSettings ?: { go(Page.SETTINGS) }, onDebug = { expected ->
+                        model.prepareRunnerDebug(expected); debugReturnPage = Page.RUN.name; go(Page.DEBUG)
+                    })
                     Page.HISTORY -> HistoryScreen(model, onOpen = { record -> model.openRecord(record); go(Page.WORKSPACE) }, onNew = { go(Page.TASK) })
                     Page.SETTINGS -> if (connectionSettings != null) connectionSettings() else SettingsScreen(model)
                 }

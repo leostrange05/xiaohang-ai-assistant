@@ -49,8 +49,11 @@ class PairingClient(private val http: JsonTransport = JsonTransport()) {
         val payload = JSONObject().put("code", qr.code).put("name", name.trim())
         if (previous.paired && previous.computerFingerprint == qr.fingerprint) payload.put("existing_token", previous.computerToken)
         val result = http.send(qr.base, "v1/pair", "", payload, computer = true, certificatePin = qr.fingerprint)
-        val device = DevicePolicy.parse(result.getJSONObject("device"))
-        val token = result.getString("device_token")
+        val deviceData = result.optJSONObject("device")
+            ?: throw AccessFailure("invalid_pairing_response", "电脑返回的配对信息不完整，请重新生成配对码")
+        val device = DevicePolicy.parse(deviceData)
+        val token = result.opt("device_token") as? String
+            ?: throw AccessFailure("invalid_pairing_response", "电脑返回的配对信息不完整，请重新生成配对码")
         if (!token.startsWith("xh_device_") || token.length > 256) throw AccessFailure("invalid_device_token", "电脑授权响应无效，请重新配对")
         return previous.copy(computerBaseUrl = qr.base, computerFingerprint = qr.fingerprint,
             computerToken = token, deviceId = device.id, deviceName = device.name)
