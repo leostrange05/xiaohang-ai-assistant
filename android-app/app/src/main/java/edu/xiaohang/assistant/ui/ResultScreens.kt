@@ -59,7 +59,7 @@ fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () ->
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(stage.title, fontWeight = FontWeight.Bold, color = Ink)
                     val status = when (stage.status) { "running" -> "进行中"; "succeeded" -> "已完成"; "failed" -> "失败"; else -> "等待中" }
-                    Text("${stage.role} · $status", color = if (stage.status == "failed") MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(status, color = if (stage.status == "failed") MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = { selectedStage = if (selectedStage == index) -1 else index }) { Text(if (selectedStage == index) "收起" else "查看") }
             }

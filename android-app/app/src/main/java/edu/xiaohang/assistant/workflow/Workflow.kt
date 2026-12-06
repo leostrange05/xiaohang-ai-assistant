@@ -31,10 +31,10 @@ interface WorkflowGateway {
 }
 
 fun emptyStages() = listOf(
-    StageResult("需求分析", "", "分析员", "明确输入、输出和边界", "analyst"),
-    StageResult("代码生成", "", "编程员", "根据分析构思实现", "generator"),
-    StageResult("代码审查", "", "审查员", "检查边界与潜在问题", "reviewer"),
-    StageResult("代码修改", "", "修改员", "结合审查意见完善代码", "reviser"),
+    StageResult("需求分析", "", subtitle = "明确输入、输出和边界", roleCode = "analyst"),
+    StageResult("代码生成", "", subtitle = "根据分析构思实现", roleCode = "generator"),
+    StageResult("代码审查", "", subtitle = "检查边界与潜在问题", roleCode = "reviewer"),
+    StageResult("代码修改", "", subtitle = "结合审查意见完善代码", roleCode = "reviser"),
 )
 
 fun contextFor(input: TaskInput, stages: List<StageResult>, code: String? = null, feedback: String? = null): JSONObject {
