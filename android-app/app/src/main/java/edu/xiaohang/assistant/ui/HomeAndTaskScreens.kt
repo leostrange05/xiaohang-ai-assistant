@@ -52,7 +52,7 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2A4AAC)),
         ) { Text("开始新任务  →", fontWeight = FontWeight.Bold) }
     }
-    InfoNotice("提交任务需要连接模型服务。Python 优先本机隔离运行，不兼容时可回退电脑；C 需要电脑服务和 Docker。")
+    InfoNotice("分析任务需要连接 AI 服务；运行 C 代码需要连接电脑。")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         SectionHeading("从课程练习开始", "选择一个示例，内容可在提交前编辑")
     }
@@ -91,8 +91,8 @@ fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit,
     var showExtra by rememberSaveable { mutableStateOf(model.examples.isNotBlank()) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     PageHeader("新建编程任务", "把问题说清楚，后续就能更有针对性地分析。", onBack)
-    InfoNotice("任务内容将发送至所配置的模型服务，请勿填写密钥等敏感信息。")
-    SectionHeading("选择编程语言", "首版面向本科 C 语言与 Python 课程")
+    InfoNotice("提交后，任务内容会发送至 AI 服务，请勿填写密钥等敏感信息。")
+    SectionHeading("选择编程语言")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         listOf("C", "Python").forEach { language ->
             FilterChip(selected = model.language == language, onClick = { model.language = language }, label = { Text(language) }, enabled = !model.busy)
@@ -114,7 +114,7 @@ fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit,
         value = model.examples, onValueChange = { model.examples = it },
         label = "输入输出示例（选填）", placeholder = "例如：输入 3 1 5 2，输出 5", lines = 3, enabled = !model.busy,
     )
-    SectionHeading("阅读偏好", "仅控制代码的初始展示方式")
+    SectionHeading("阅读偏好", "选择代码的初始展示方式")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = model.showThoughtFirst, onClick = { model.showThoughtFirst = true }, label = { Text("先看思路") }, enabled = !model.busy)
         FilterChip(selected = !model.showThoughtFirst, onClick = { model.showThoughtFirst = false }, label = { Text("直接看代码") }, enabled = !model.busy)
@@ -122,8 +122,7 @@ fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit,
     model.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
     PrimaryAction(if (model.busy) "任务进行中…" else "开始分析  →", onClick = onRun, enabled = !model.busy && !model.actionBusy)
     if (model.results.isNotEmpty()) SecondaryAction("继续查看当前任务", onClick = onResume)
-    Text("生成内容需自行检查；应用不会自动执行代码。", style = MaterialTheme.typography.bodySmall, color = Muted)
-    Text("当前表单自动保存在本机；关闭应用后可继续编辑。", style = MaterialTheme.typography.bodySmall, color = Muted)
+    Text("请仔细核对生成的内容。草稿自动保存在本机。", style = MaterialTheme.typography.bodySmall, color = Muted)
     TextButton(onClick = { confirmClear = true }, enabled = !model.busy && !model.actionBusy && model.hasDraft()) { Text("清空任务草稿") }
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("清空任务草稿？") },
         text = { Text("将清空当前表单，不会删除已保存的历史任务。") },

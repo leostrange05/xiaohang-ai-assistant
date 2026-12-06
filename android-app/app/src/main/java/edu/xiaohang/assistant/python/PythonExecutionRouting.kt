@@ -22,11 +22,11 @@ suspend fun runPythonWithFallback(
     onFallback(reason)
     try {
         val result = runRemote()
-        return result.copy(limits = "电脑隔离运行 · ${result.limits}")
+        return result.copy(limits = "电脑运行 · ${result.limits}")
     } catch (e: CancellationException) { throw e }
     catch (e: Exception) {
         val detail = (e.message ?: "电脑运行服务不可用").trim().trimEnd('。', '.', '！', '!', '？', '?')
         val prefix = if (reason == "已选择电脑运行") "电脑运行失败" else "$reason，自动切换电脑运行失败"
-        throw IOException("$prefix：$detail。请检查电脑绑定、网络和 Docker 运行服务。", e)
+        throw IOException("$prefix：$detail。请检查电脑连接、网络和运行服务。", e)
     }
 }

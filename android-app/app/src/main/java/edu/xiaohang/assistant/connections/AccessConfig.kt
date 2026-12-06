@@ -4,8 +4,8 @@ import java.io.IOException
 import java.net.URI
 
 enum class AccessMode(val wire: String, val title: String, val description: String) {
-    BASIC("managed", "基础模式", "扫码绑定电脑，由管理员提供和分配 AI"),
-    CUSTOM("custom", "高级模式", "配置自己的 API，手机直接连接模型服务"),
+    BASIC("managed", "基础模式", "连接电脑使用 AI"),
+    CUSTOM("custom", "高级模式", "使用自己的 API"),
     CLOUD("cloud", "云端协作", "通过电脑服务，使用 DeepSeek 完成各阶段"),
     HYBRID("hybrid", "混合协作", "DeepSeek 负责主流程，微调 4B 专门审查"),
 }

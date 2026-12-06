@@ -23,7 +23,7 @@ class PythonExecutionRoutingTest {
         val actual = runPythonWithFallback("系统不支持", { attempted = true; result }, { reported = it }, { result })
         assertFalse(attempted)
         assertEquals("系统不支持", reported)
-        assertTrue(actual.limits.contains("电脑隔离运行"))
+        assertTrue(actual.limits.contains("电脑运行"))
         assertEquals("ok", actual.stdout)
     }
 
@@ -31,7 +31,7 @@ class PythonExecutionRoutingTest {
         var reported = ""
         val actual = runPythonWithFallback(null, { throw LocalPythonUnavailable("环境初始化失败") }, { reported = it }, { result })
         assertEquals("环境初始化失败", reported)
-        assertTrue(actual.limits.contains("电脑隔离运行"))
+        assertTrue(actual.limits.contains("电脑运行"))
     }
 
     @Test fun executionFailureDoesNotRunCodeAgainOnComputer() = runBlocking {
@@ -49,7 +49,7 @@ class PythonExecutionRoutingTest {
         }
         assertTrue(error.message.orEmpty().contains("系统不支持"))
         assertTrue(error.message.orEmpty().contains("未绑定"))
-        assertTrue(error.message.orEmpty().contains("Docker"))
+        assertTrue(error.message.orEmpty().contains("运行服务"))
     }
 
     @Test fun cancellationIsNotReportedAsFallbackFailure() = runBlocking {

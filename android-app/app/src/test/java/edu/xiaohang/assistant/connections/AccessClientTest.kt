@@ -287,7 +287,7 @@ class AccessClientTest {
         assertEquals("print(input())", body.getString("code"))
         assertEquals("42", body.getString("stdin"))
         assertEquals("42\n", result.stdout)
-        assertTrue(result.limits.contains("电脑隔离运行"))
+        assertTrue(result.limits.contains("电脑运行"))
         assertEquals(0, upstream.requestCount)
     }
 

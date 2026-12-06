@@ -172,12 +172,12 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
         if (config.mode in setOf(AccessMode.BASIC, AccessMode.CUSTOM) && !config.paired) {
             throw AccessFailure("pairing_required", "编译运行需要电脑服务，请在接入设置中扫码绑定电脑。高级模式的模型调用无需绑定。")
         }
-        if (config.computerBaseUrl.isBlank()) throw AccessFailure("runner_unconfigured", "代码运行仍需电脑隔离服务；自主接入的模型调用不依赖它")
+        if (config.computerBaseUrl.isBlank()) throw AccessFailure("runner_unconfigured", "请先绑定电脑并开启代码运行服务")
         val payload = JSONObject().put("language", language).put("code", code).put("stdin", stdin)
         if (config.paired) payload.put("policy_version", policyForWorkflow().revision)
         val body = http.send(config.computerBaseUrl, "v1/execute", config.computerToken,
             payload, computer = true, certificatePin = config.computerFingerprint)
-        if (body.opt("success") != true) throw AccessFailure("execution_failed", "隔离执行服务未返回成功结果")
+        if (body.opt("success") != true) throw AccessFailure("execution_failed", "电脑未能返回运行结果")
         val limits = body.optJSONObject("limits")
         return ExecutionResult(body.optString("status"), body.optString("stdout"), body.optString("stderr"),
             if (body.isNull("exit_code")) null else body.getInt("exit_code"),

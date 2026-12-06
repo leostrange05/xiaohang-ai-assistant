@@ -15,14 +15,14 @@ object PythonPlatformSupport {
 
     /** A null result means basic prerequisites are present; initialization can still fail. */
     fun issue(): String? {
-        if (Build.VERSION.SDK_INT < 26) return "Android 版本低于 8.0，无法使用本机 Python 沙箱"
+        if (Build.VERSION.SDK_INT < 26) return "Android 版本低于 8.0，无法在手机上运行 Python"
         return try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROCESS) || !WebViewCompat.isMultiProcessEnabled())
-                "系统 WebView 不支持或未启用多进程隔离" else null
+                "系统 WebView 不支持在手机上运行 Python" else null
         } catch (_: RuntimeException) {
-            "系统 WebView 不可用，无法检查本机 Python 隔离"
+            "系统 WebView 不可用，无法在手机上运行 Python"
         } catch (_: LinkageError) {
-            "系统 WebView 版本不兼容本机 Python 隔离"
+            "系统 WebView 版本不兼容本机 Python"
         }
     }
 }

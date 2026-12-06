@@ -47,7 +47,7 @@ fun contextFor(input: TaskInput, stages: List<StageResult>, code: String? = null
 }
 
 fun validateStage(role: String, raw: String): JSONObject {
-    val obj = try { JSONObject(raw) } catch (_: Exception) { throw IOException("模型回答不是有效的结构化内容") }
+    val obj = try { JSONObject(raw) } catch (_: Exception) { throw IOException("模型回答格式有误，请重试") }
     val fields = when (role) {
         "analyst" -> listOf("goal", "inputs_outputs", "constraints", "open_questions")
         "generator" -> listOf("code", "explanation", "key_points", "assumptions")
@@ -56,7 +56,7 @@ fun validateStage(role: String, raw: String): JSONObject {
         "debugger" -> listOf("evidence", "possible_causes", "suggestions", "verification_steps", "needs_more_info")
         else -> throw IOException("未知角色")
     }
-    if (fields.any { !obj.has(it) || obj.isNull(it) }) throw IOException("模型回答缺少必要字段")
+    if (fields.any { !obj.has(it) || obj.isNull(it) }) throw IOException("模型回答不完整，请重试")
     val arrays = when (role) {
         "analyst" -> listOf("constraints", "open_questions")
         "generator" -> listOf("key_points", "assumptions")
@@ -64,8 +64,8 @@ fun validateStage(role: String, raw: String): JSONObject {
         "reviser" -> listOf("changes")
         else -> listOf("evidence", "possible_causes", "suggestions", "verification_steps")
     }
-    if (arrays.any { obj.optJSONArray(it) == null }) throw IOException("模型回答字段类型无效")
-    if (role == "debugger" && obj.opt("needs_more_info") !is Boolean) throw IOException("调试反馈字段类型无效")
+    if (arrays.any { obj.optJSONArray(it) == null }) throw IOException("模型回答格式有误，请重试")
+    if (role == "debugger" && obj.opt("needs_more_info") !is Boolean) throw IOException("调试回答格式有误，请重试")
     if (role in setOf("generator", "reviser")) {
         if (obj.opt("code") !is String) throw IOException("模型返回的代码格式无效")
         val code = obj.optString("code").trim()
@@ -101,7 +101,7 @@ class RealWorkflow(private val client: ModelServiceClient) : WorkflowGateway {
         val stages = initial.toMutableList()
         for (i in startAt until stages.size) {
             if (stages.take(i).any { it.status != "succeeded" }) throw IOException("前序阶段未完成")
-            stages[i] = stages[i].copy(status = "running", content = "正在调用模型…", raw = "")
+            stages[i] = stages[i].copy(status = "running", content = "正在处理…", raw = "")
             onUpdate(stages.toList())
             try {
                 val stage = stages[i]

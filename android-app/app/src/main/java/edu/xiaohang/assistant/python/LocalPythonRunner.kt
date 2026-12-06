@@ -79,22 +79,22 @@ class LocalPythonRunner(private val context: Context) {
             // No user code has been sent yet, so page setup failure can safely fall back.
             val pageReady = withTimeoutOrNull(15_000) {
                 while (!loaded) {
-                    if (rendererGone) throw LocalPythonUnavailable("系统 WebView 无法启动 Python 沙箱")
+                    if (rendererGone) throw LocalPythonUnavailable("系统 WebView 无法启动 Python")
                     delay(100)
                 }
-                if (rendererGone) throw LocalPythonUnavailable("系统 WebView 无法启动 Python 沙箱")
+                if (rendererGone) throw LocalPythonUnavailable("系统 WebView 无法启动 Python")
                 if (evaluate(webView, "typeof window.startPython === 'function'") != "true") {
                     throw LocalPythonUnavailable("系统 WebView 无法加载本机 Python 环境")
                 }
                 true
             } ?: false
-            if (!pageReady) throw LocalPythonUnavailable("本机 Python 沙箱页面启动超时")
+            if (!pageReady) throw LocalPythonUnavailable("本机 Python 启动超时")
             val response = withTimeoutOrNull(35_000L + limits.timeoutSeconds * 1000L) {
                 started = true
                 webView.evaluateJavascript("startPython(${JSONObject.quote(code)}, ${JSONObject.quote(stdin)}, ${limits.timeoutSeconds}, ${limits.outputChars})", null)
                 var result: String? = null
                 while (result == null) {
-                    if (rendererGone) throw IOException("Python 沙箱进程异常退出，请检查设备内存后重试。")
+                    if (rendererGone) throw IOException("Python 运行中断，请检查设备内存后重试。")
                     delay(150)
                     val raw = evaluate(webView, "JSON.stringify(window.pythonResult)")
                     if (raw != "null" && raw != null) {
@@ -112,7 +112,7 @@ class LocalPythonRunner(private val context: Context) {
                 stdout = json.optString("stdout").takeCodePoints(limits.outputChars),
                 stderr = json.optString("stderr").takeCodePoints(limits.outputChars),
                 exitCode = if (json.isNull("exitCode")) null else json.optInt("exitCode"),
-                limits = "本机 WebView 沙箱 · 最长 ${limits.timeoutSeconds} 秒 · 单路输出最多 ${limits.outputChars} 字符 · 禁止网络"
+                limits = "手机运行 · 最长 ${limits.timeoutSeconds} 秒 · 单路输出最多 ${limits.outputChars} 字符 · 禁止网络"
             )
         } catch (e: CancellationException) { throw e }
         catch (e: LocalPythonUnavailable) { throw e }

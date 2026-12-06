@@ -366,14 +366,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         executionJob?.cancel()
         val wasRemote = executionLocation == "remote"
         executionJob = null; runningExecution = null; executionLocation = null; actionBusy = false
-        val message = if (!wasRemote && language.equals("Python", ignoreCase = true)) "已停止本机 Python 运行。"
-            else "已停止等待；电脑端程序可能继续运行，直至服务端时限。"
+        val message = if (!wasRemote && language.equals("Python", ignoreCase = true)) "已停止运行。"
+            else "已停止等待；电脑上的程序可能仍在运行，直至达到时间上限。"
         if (executionFromRunner) runnerError = message else actionError = message
     }
     fun clearExecutionResult() { executionResult = null; executedCode = ""; executedStdin = ""; actionError = null }
     private fun executionError(error: Exception): String = if (error is AccessFailure && error.code in setOf("timeout", "unreachable")) {
-        "无法连接运行服务或等待超时。请检查电脑服务是否启动、隔离执行是否开启，以及地址和设备连接。"
-    } else error.message ?: "隔离执行失败"
+        "连接电脑失败或超时，请检查网络和电脑上的运行服务。"
+    } else error.message ?: "运行失败，请重试。"
     fun clearActionError() { actionError = null }
     fun prepareTaskDebug(code: String, label: String, result: ExecutionResult? = null, stdin: String = "", expected: String? = null) {
         if (busy || actionBusy || submittedInput == null || code.isBlank()) return
