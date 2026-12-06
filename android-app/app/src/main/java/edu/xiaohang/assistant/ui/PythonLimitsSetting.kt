@@ -21,21 +21,24 @@ import edu.xiaohang.assistant.python.PythonLimits
 
 @Composable
 fun PythonExecutionSettings(model: AssistantViewModel, enabled: Boolean) {
-    Column {
-        Text("Python 运行位置", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !model.pythonRunsOnComputer, enabled = enabled,
-                onClick = { model.savePythonExecutionTarget(false) }, label = { Text("手机本地") })
-            FilterChip(selected = model.pythonRunsOnComputer, enabled = enabled,
-                onClick = { model.savePythonExecutionTarget(true) }, label = { Text("电脑 Docker") })
-        }
-        if (model.pythonRunsOnComputer) {
-            Text("运行时会将代码和标准输入发送到已绑定的电脑，由 Docker 隔离执行。",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
-        } else {
-            PythonLimitsSetting(model, enabled)
-        }
+    Text("Python 运行位置", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !model.pythonRunsOnComputer, enabled = enabled,
+            onClick = { model.savePythonExecutionTarget(false) }, label = { Text("手机优先") })
+        FilterChip(selected = model.pythonRunsOnComputer, enabled = enabled,
+            onClick = { model.savePythonExecutionTarget(true) }, label = { Text("电脑运行") })
     }
+    val issue = model.pythonLocalIssue
+    InfoNotice(if (model.pythonRunsOnComputer)
+        "代码和输入将发送至已绑定的电脑运行，使用电脑的运行环境和限制。"
+    else if (issue == null)
+        "优先在手机运行；无法启动时会将代码和输入发送至已绑定的电脑，使用电脑的运行环境和限制。"
+    else "$issue。代码和输入将发送至已绑定的电脑运行，使用电脑的运行环境和限制。")
+    if (!model.pythonRunsOnComputer && issue != null) {
+        Text(model.pythonPlatformDescription, color = Muted, style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = model::refreshPythonSupport, enabled = enabled) { Text("重新检测") }
+    }
+    if (!model.pythonRunsOnComputer) PythonLimitsSetting(model, enabled)
 }
 
 @Composable
@@ -53,7 +56,7 @@ private fun PythonLimitsSetting(model: AssistantViewModel, enabled: Boolean) {
             title = { Text("Python 运行限制") },
             text = {
                 Column {
-                    Text("适用于手机本地运行 Python，设置保存在手机上，两个运行入口共用。")
+                    Text("仅适用于在手机上运行 Python。")
                     OutlinedTextField(value = seconds, onValueChange = { seconds = it; error = null },
                         label = { Text("运行时间（秒，1–30）") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))

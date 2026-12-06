@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import edu.xiaohang.assistant.BuildConfig
@@ -13,6 +14,8 @@ import edu.xiaohang.assistant.data.DebugTurn
 import edu.xiaohang.assistant.network.ExecutionResult
 import edu.xiaohang.assistant.python.LocalPythonRunner
 import edu.xiaohang.assistant.python.PythonLimits
+import edu.xiaohang.assistant.python.PythonPlatformSupport
+import edu.xiaohang.assistant.python.runPythonWithFallback
 import edu.xiaohang.assistant.connections.AccessClientFactory
 import edu.xiaohang.assistant.connections.AccessAttribution
 import edu.xiaohang.assistant.connections.AccessFailure
@@ -27,6 +30,7 @@ import edu.xiaohang.assistant.workflow.emptyStages
 import edu.xiaohang.assistant.workflow.validateStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,22 +44,30 @@ private sealed interface StoreOperation {
     data class Rename(val id: String, val title: String) : StoreOperation
 }
 
+private data class DraftState(
+    val requirement: String, val language: String, val constraints: String, val code: String,
+    val examples: String, val thoughtFirst: Boolean, val runnerLanguage: String, val runnerCode: String,
+    val runnerStdin: String, val runnerExpected: String, val runnerCompare: Boolean,
+)
+
 class AssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val store = TaskStore(application)
     private val settings = application.getSharedPreferences("service", 0)
     private val pythonSettings = application.getSharedPreferences("python_execution", 0)
+    private val drafts = application.getSharedPreferences("editing_drafts", 0)
+    private val pythonRunner = LocalPythonRunner(application)
     private val saves = Channel<StoreOperation>(Channel.UNLIMITED)
     private val defaultUrl = if (BuildConfig.DEBUG) "http://10.0.2.2:8765" else ""
 
     var serviceUrl by mutableStateOf(settings.getString("base_url", defaultUrl) ?: defaultUrl)
     // The optional access token stays in memory and is never persisted.
     var serviceToken by mutableStateOf("")
-    var requirement by mutableStateOf("")
-    var language by mutableStateOf("C")
-    var constraints by mutableStateOf("")
-    var existingCode by mutableStateOf("")
-    var examples by mutableStateOf("")
-    var showThoughtFirst by mutableStateOf(true)
+    var requirement by mutableStateOf(drafts.getString("requirement", "").orEmpty())
+    var language by mutableStateOf(drafts.getString("language", "C") ?: "C")
+    var constraints by mutableStateOf(drafts.getString("constraints", "").orEmpty())
+    var existingCode by mutableStateOf(drafts.getString("code", "").orEmpty())
+    var examples by mutableStateOf(drafts.getString("examples", "").orEmpty())
+    var showThoughtFirst by mutableStateOf(drafts.getBoolean("thought_first", true))
     var feedback by mutableStateOf("")
     var debugCode by mutableStateOf("")
         private set
@@ -68,11 +80,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var executedStdin by mutableStateOf("")
         private set
-    var runnerLanguage by mutableStateOf("C")
-    var runnerCode by mutableStateOf("")
-    var runnerStdin by mutableStateOf("")
-    var pythonRunsOnComputer by mutableStateOf(pythonSettings.getBoolean("run_on_computer", false))
-        private set
+    var runnerLanguage by mutableStateOf(drafts.getString("runner_language", "C") ?: "C")
+    var runnerCode by mutableStateOf(drafts.getString("runner_code", "").orEmpty())
+    var runnerStdin by mutableStateOf(drafts.getString("runner_stdin", "").orEmpty())
+    var runnerExpected by mutableStateOf(drafts.getString("runner_expected", "").orEmpty())
+    var runnerCompare by mutableStateOf(drafts.getBoolean("runner_compare", false))
     var pythonLimits by mutableStateOf(PythonLimits(
         pythonSettings.getInt("timeout_seconds", 8).coerceIn(PythonLimits.TIME_RANGE),
         pythonSettings.getInt("output_chars", 8192).coerceIn(PythonLimits.OUTPUT_RANGE)
@@ -107,14 +119,39 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var actionBusy by mutableStateOf(false)
         private set
+    var runningExecution by mutableStateOf<String?>(null)
+        private set
+    var executionLocation by mutableStateOf<String?>(null)
+        private set
+    var pythonLocalIssue by mutableStateOf(PythonPlatformSupport.issue())
+        private set
+    var pythonPlatformDescription by mutableStateOf(PythonPlatformSupport.description())
+        private set
+    var pythonRunsOnComputer by mutableStateOf(pythonSettings.getBoolean("run_on_computer", false))
+        private set
+    var stoppingExecution by mutableStateOf(false)
+        private set
     var error by mutableStateOf<String?>(null)
         private set
     var actionError by mutableStateOf<String?>(null)
         private set
     private var taskId: String? = null
     private var taskTitle: String = ""
+    private var executionJob: Job? = null
+    private var executionGeneration = 0
+    private var executionFromRunner = false
 
     init {
+        viewModelScope.launch {
+            snapshotFlow { DraftState(requirement, language, constraints, existingCode, examples, showThoughtFirst,
+                runnerLanguage, runnerCode, runnerStdin, runnerExpected, runnerCompare) }.collect { d ->
+                drafts.edit().putString("requirement", d.requirement).putString("language", d.language)
+                    .putString("constraints", d.constraints).putString("code", d.code).putString("examples", d.examples)
+                    .putBoolean("thought_first", d.thoughtFirst).putString("runner_language", d.runnerLanguage)
+                    .putString("runner_code", d.runnerCode).putString("runner_stdin", d.runnerStdin)
+                    .putString("runner_expected", d.runnerExpected).putBoolean("runner_compare", d.runnerCompare).apply()
+            }
+        }
         viewModelScope.launch {
             for (operation in saves) {
                 try {
@@ -143,20 +180,29 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun client() = AccessClientFactory.create(getApplication(), serviceUrl, serviceToken)
     private suspend fun runCode(language: String, code: String, stdin: String): ExecutionResult {
-        if (!language.equals("Python", ignoreCase = true)) return client().execute(language, code, stdin)
-        if (!pythonRunsOnComputer) return LocalPythonRunner(getApplication()).execute(code, stdin, pythonLimits)
-        val result = client().execute("Python", code, stdin)
-        return result.copy(limits = listOf("电脑 Docker", result.limits).filter { it.isNotBlank() }.joinToString(" · "))
+        if (!language.equals("Python", ignoreCase = true)) {
+            executionLocation = "remote"
+            return client().execute(language, code, stdin)
+        }
+        return runPythonWithFallback(
+            knownIssue = if (pythonRunsOnComputer) "已选择电脑运行" else pythonLocalIssue,
+            runLocal = { executionLocation = "local"; pythonRunner.execute(code, stdin, pythonLimits) },
+            onFallback = { reason -> if (!pythonRunsOnComputer) pythonLocalIssue = reason; executionLocation = "remote" },
+            runRemote = { client().execute("Python", code, stdin) },
+        )
     }
-
+    fun refreshPythonSupport() {
+        pythonLocalIssue = PythonPlatformSupport.issue()
+        pythonPlatformDescription = PythonPlatformSupport.description()
+    }
     fun savePythonExecutionTarget(onComputer: Boolean) {
         if (actionBusy || pythonRunsOnComputer == onComputer) return
         pythonRunsOnComputer = onComputer
         pythonSettings.edit().putBoolean("run_on_computer", onComputer).apply()
+        if (!onComputer) refreshPythonSupport()
         if (runnerLanguage.equals("Python", ignoreCase = true)) clearRunnerResult()
         if (submittedInput?.language.equals("Python", ignoreCase = true)) clearExecutionResult()
     }
-
     fun savePythonLimits(limits: PythonLimits) {
         pythonLimits = limits
         pythonSettings.edit().putInt("timeout_seconds", limits.timeoutSeconds).putInt("output_chars", limits.outputChars).apply()
@@ -167,6 +213,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         settings.edit().putString("base_url", serviceUrl).apply()
     }
     fun hasDraft() = requirement.isNotBlank() || constraints.isNotBlank() || existingCode.isNotBlank() || examples.isNotBlank()
+    fun clearTaskDraft() { requirement = ""; constraints = ""; existingCode = ""; examples = ""; error = null }
+    fun clearRunnerDraft() { runnerCode = ""; runnerStdin = ""; runnerExpected = ""; runnerCompare = false; clearRunnerResult() }
     fun loadExample(id: String) {
         val exercise = CourseExamples.find(id) ?: return
         language = exercise.language
@@ -297,17 +345,35 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         if (code.isBlank()) { actionError = "没有可运行的代码"; return }
         actionBusy = true; actionError = null; executionResult = null
         val stdin = executionStdin
-        viewModelScope.launch {
+        val generation = ++executionGeneration
+        executionFromRunner = false
+        runningExecution = input.language
+        executionJob = viewModelScope.launch {
             try { executionResult = runCode(input.language, code, stdin); executedCode = code; executedStdin = stdin }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { actionError = executionError(e) }
-            finally { actionBusy = false }
+            finally { if (generation == executionGeneration) { actionBusy = false; runningExecution = null; executionLocation = null; stoppingExecution = false; executionJob = null } }
         }
+    }
+    fun stopExecution() {
+        val language = runningExecution ?: return
+        if (stoppingExecution) return
+        if (executionLocation == "local" && pythonRunner.stop()) {
+            stoppingExecution = true
+            return
+        }
+        executionGeneration++
+        executionJob?.cancel()
+        val wasRemote = executionLocation == "remote"
+        executionJob = null; runningExecution = null; executionLocation = null; actionBusy = false
+        val message = if (!wasRemote && language.equals("Python", ignoreCase = true)) "已停止运行。"
+            else "已停止等待；电脑上的程序可能仍在运行，直至达到时间上限。"
+        if (executionFromRunner) runnerError = message else actionError = message
     }
     fun clearExecutionResult() { executionResult = null; executedCode = ""; executedStdin = ""; actionError = null }
     private fun executionError(error: Exception): String = if (error is AccessFailure && error.code in setOf("timeout", "unreachable")) {
-        "无法连接运行服务或等待超时。请检查电脑服务是否启动、隔离执行是否开启，以及地址和设备连接。"
-    } else error.message ?: "隔离执行失败"
+        "连接电脑失败或超时，请检查网络和电脑上的运行服务。"
+    } else error.message ?: "运行失败，请重试。"
     fun clearActionError() { actionError = null }
     fun prepareTaskDebug(code: String, label: String, result: ExecutionResult? = null, stdin: String = "", expected: String? = null) {
         if (busy || actionBusy || submittedInput == null || code.isBlank()) return
@@ -329,14 +395,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         prepareTaskDebug(runnerCode, "独立运行代码", result, runnerStdin, expected)
     }
     private fun executionFeedback(result: ExecutionResult, stdin: String, expected: String?): String {
-        val status = when (result.status) { "timeout" -> "超时"; "output_limit" -> "输出超出限制"; else -> "结束，退出码 ${result.exitCode}" }
+        val status = when (result.status) { "timeout" -> "超时"; "output_limit" -> "输出超出限制"; "cancelled" -> "已停止"; else -> "结束，退出码 ${result.exitCode}" }
         return "请结合以下真实运行结果分析：\n状态：$status\n标准输入：\n${stdin.take(1000).ifEmpty { "（空）" }}\n标准输出：\n${result.stdout.take(2500).ifEmpty { "（空）" }}\n错误输出：\n${result.stderr.take(2500).ifEmpty { "（空）" }}" +
             (expected?.let { "\n预期输出：\n${it.take(1500).ifEmpty { "（空）" }}" } ?: "")
     }
     fun clearRunnerResult() { runnerResult = null; runnerError = null }
     fun importRunnerCode(language: String, code: String) {
         if (actionBusy) return
-        runnerLanguage = language; runnerCode = code; runnerStdin = ""
+        runnerLanguage = language; runnerCode = code; runnerStdin = ""; runnerExpected = ""; runnerCompare = false
         clearRunnerResult()
     }
     fun runStandaloneCode() {
@@ -344,11 +410,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         if (runnerCode.isBlank()) { runnerError = "请先输入代码"; return }
         actionBusy = true; clearRunnerResult()
         val language = runnerLanguage; val code = runnerCode; val stdin = runnerStdin
-        viewModelScope.launch {
+        val generation = ++executionGeneration
+        executionFromRunner = true
+        runningExecution = language
+        executionJob = viewModelScope.launch {
             try { runnerResult = runCode(language, code, stdin) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { runnerError = executionError(e) }
-            finally { actionBusy = false }
+            finally { if (generation == executionGeneration) { actionBusy = false; runningExecution = null; executionLocation = null; stoppingExecution = false; executionJob = null } }
         }
     }
 }

@@ -38,7 +38,7 @@ import java.util.Locale
 
 @Composable
 fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () -> Unit, onNew: () -> Unit) {
-    PageHeader("任务工作区", "查看角色分工，以及每一步的实际结果。", onBack)
+    PageHeader("任务工作区", "查看每一步的分析结果。", onBack)
     val input = model.submittedInput
     if (input == null || model.results.isEmpty()) {
         InfoNotice("当前没有任务，请先创建或从历史记录打开。")
@@ -46,11 +46,11 @@ fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () ->
         return
     }
     StudyCard {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Tag(input.language); Tag(if (model.busy) "进行中" else "本地任务", background = TealSoft, foreground = Teal) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Tag(input.language); if (model.busy) Tag("进行中", background = TealSoft, foreground = Teal) }
         Text(input.requirement, style = MaterialTheme.typography.titleMedium, color = Ink, fontWeight = FontWeight.SemiBold)
-        Text(if (model.rememberContext) "本任务保留输入约束，调试时会一并提供给模型。" else "已清除约束和阶段记忆；历史结果仍可查看。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        if (!model.rememberContext) Text("已清除记忆，历史结果仍可查看。", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
-    SectionHeading("四步协作", "后续角色会接收前一阶段的有效输出")
+    SectionHeading("分析步骤")
     var selectedStage by rememberSaveable { mutableIntStateOf(0) }
     model.results.forEachIndexed { index, stage ->
         StudyCard(color = if (selectedStage == index) BlueSoft else Color.White) {
@@ -71,7 +71,7 @@ fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () ->
                     else -> null
                 }
                 versionDescription?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
-                Text(stage.content.ifBlank { "等待前一阶段完成。" }, color = Ink, style = MaterialTheme.typography.bodyMedium, lineHeight = 22.sp)
+                Text(stage.content.ifBlank { "暂无内容。" }, color = Ink, style = MaterialTheme.typography.bodyMedium, lineHeight = 22.sp)
             }
         }
     }
@@ -81,16 +81,16 @@ fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () ->
             Text("${stage.title}失败：${stage.content}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
         if (model.rememberContext) SecondaryAction("重试失败阶段", onClick = model::retryFailed, enabled = !model.busy && !model.actionBusy)
-        else Text("上下文已清除，请重新提交任务以继续分析。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        else Text("记忆已清除，请重新提交任务以继续分析。", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
-    PrimaryAction("查看代码与讲解  →", onClick = onCode, enabled = model.currentCode().isNotBlank() || input.existingCode.isNotBlank())
+    PrimaryAction("查看代码与讲解", onClick = onCode, enabled = model.currentCode().isNotBlank() || input.existingCode.isNotBlank())
     SecondaryAction("返回编辑输入", onClick = onNew)
     var confirmClear by remember { mutableStateOf(false) }
-    if (model.rememberContext) TextButton(onClick = { confirmClear = true }, enabled = !model.busy && !model.actionBusy) { Text("清除本任务的约束记忆") }
+    if (model.rememberContext) TextButton(onClick = { confirmClear = true }, enabled = !model.busy && !model.actionBusy) { Text("清除任务记忆") }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
-        title = { Text("清除约束记忆？") },
-        text = { Text("后续调试不再传入约束、阶段结果和之前的调试轮次；当前题目和代码仍会发送，现有结果和对话记录仍可查看。") },
+        title = { Text("清除任务记忆？") },
+        text = { Text("后续调试将不再参考任务约束和之前的分析、对话；当前题目和代码仍会发送，已有结果和对话仍可查看。") },
         confirmButton = { TextButton(onClick = { model.clearMemory(); confirmClear = false }) { Text("清除") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
     )
@@ -103,9 +103,9 @@ private fun stageCode(model: AssistantViewModel, role: String): String = try {
 
 @Composable
 fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, String, ExecutionResult?, String, String?) -> Unit) {
-    PageHeader("代码与讲解", "查看模型生成的代码、解释和修改结果。", onBack)
+    PageHeader("代码与讲解", "查看并运行代码。", onBack)
     val input = model.submittedInput ?: return
-    InfoNotice("模型内容可能有误。点击运行后，代码才会提交到所选的执行环境。")
+    InfoNotice("请检查生成的代码，确认后再运行。")
     val explanation = model.results.firstOrNull { it.roleCode == "generator" && it.status == "succeeded" }?.content
     if (!explanation.isNullOrBlank()) StudyCard {
         Tag(if (input.existingCode.isNotBlank()) "原始代码 → 生成版" else "生成思路", background = TealSoft, foreground = Teal)
@@ -137,46 +137,47 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, 
                     CodeViewer(contents, input.language)
                 }
             }
-            Text("请结合上方“生成版 → 修改版”的说明核对这两个版本。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("可结合上方说明比较两个版本。", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
     val clipboard = LocalClipboardManager.current
     StudyCard(color = Color(0xFF17283F)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column { Text("代码 · ${input.language}", color = Color.White, fontWeight = FontWeight.SemiBold); Text("复制后请自行检查", color = Color(0xFFB4C6E6), style = MaterialTheme.typography.bodySmall) }
+            Text("代码 · ${input.language}", color = Color.White, fontWeight = FontWeight.SemiBold)
             TextButton(onClick = { codeVisible = !codeVisible }) { Text(if (codeVisible) "收起" else "展开", color = Color(0xFFBFD0FF)) }
         }
         if (codeVisible) {
             CodeViewer(code, input.language, dark = true)
             TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("复制代码", color = Color(0xFFBFD0FF)) }
-        } else Text("代码已折叠，点击“展开”查看。", color = Color(0xFFB4C6E6), style = MaterialTheme.typography.bodySmall)
+        } else Text("代码已收起", color = Color(0xFFB4C6E6), style = MaterialTheme.typography.bodySmall)
     }
-    val isPython = input.language.equals("Python", ignoreCase = true)
-    SectionHeading("隔离编译与运行", if (isPython) "可选择手机本地运行或电脑 Docker" else "C 需要已绑定的电脑开启 Docker 隔离执行")
-    if (isPython) PythonExecutionSettings(model, !model.actionBusy)
+    SectionHeading("运行代码", if (input.language.equals("Python", ignoreCase = true)) null else "代码和输入将发送至已绑定的电脑运行")
+    if (input.language.equals("Python", ignoreCase = true)) PythonExecutionSettings(model, !model.actionBusy)
     StudyField(value = model.executionStdin, onValueChange = { model.executionStdin = it; model.clearExecutionResult() }, label = "标准输入（选填）", placeholder = "为示例程序提供输入", lines = 2, enabled = !model.actionBusy)
+    Text("请在运行前填好输入，运行中不能继续输入。", color = Muted, style = MaterialTheme.typography.bodySmall)
     var compare by rememberSaveable { mutableStateOf(false) }
     var expected by rememberSaveable { mutableStateOf("") }
     ExpectedOutputInput(!model.actionBusy, compare, { compare = it }, expected, { expected = it })
-    Text("边界测试：尝试空输入、单个元素、负数或无效数据。", color = Muted, style = MaterialTheme.typography.bodySmall)
-    SecondaryAction(if (model.actionBusy) "正在处理…" else "在隔离环境运行当前代码", onClick = { model.executeCode(code) }, enabled = !model.busy && !model.actionBusy && code.isNotBlank())
+    Text("可尝试空输入、负数等边界情况。", color = Muted, style = MaterialTheme.typography.bodySmall)
+    SecondaryAction(if (model.actionBusy) "正在处理…" else "运行代码", onClick = { model.executeCode(code) }, enabled = !model.busy && !model.actionBusy && code.isNotBlank())
+    if (model.runningExecution != null) SecondaryAction(if (model.stoppingExecution) "正在停止…" else if (model.executionLocation == "remote") "停止等待电脑结果" else "停止运行", onClick = model::stopExecution, enabled = !model.stoppingExecution)
     model.executionResult?.takeIf { model.executedCode == code && model.executedStdin == model.executionStdin }?.let { result ->
         ExecutionResultCard(result, compare, expected)
         SecondaryAction("带入运行结果并调试", onClick = { onDebug(code, codeLabel, result, model.executionStdin, if (compare) expected else null) }, enabled = !model.busy && !model.actionBusy)
     }
     model.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    PrimaryAction("针对当前版本提问  →", onClick = { onDebug(code, codeLabel, null, "", null) }, enabled = !model.busy && !model.actionBusy && code.isNotBlank())
+    PrimaryAction("针对当前版本提问", onClick = { onDebug(code, codeLabel, null, "", null) }, enabled = !model.busy && !model.actionBusy && code.isNotBlank())
 }
 
 @Composable
 fun DebugScreen(model: AssistantViewModel, onBack: () -> Unit) {
     PageHeader("调试对话", "结合当前任务，多次反馈报错或测试结果。", onBack)
     Text("当前分析代码：${model.debugCodeLabel.ifBlank { "任务最新代码" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
-    InfoNotice(if (model.rememberContext) "后续分析会参考任务约束及最近 10 轮成功的调试对话；模型建议不代表已实际验证。" else "约束记忆已清除，历史对话仍可查看，但不会传入后续请求。")
+    InfoNotice(if (model.rememberContext) "分析会参考任务要求和最近 10 轮成功的对话。" else "已清除记忆，之前的对话不会用于后续分析。")
     if (model.debugConversation.isEmpty()) {
         StudyCard { Text("从一次报错开始", fontWeight = FontWeight.Bold, color = Ink); Text("粘贴编译报错、运行结果或你想追问的问题。", color = Muted) }
     } else {
-        SectionHeading("对话记录", "保存在当前任务中，失败的请求不会进入模型上下文")
+        SectionHeading("对话记录")
         model.debugConversation.forEach { turn ->
             StudyCard(color = BlueSoft) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -192,7 +193,7 @@ fun DebugScreen(model: AssistantViewModel, onBack: () -> Unit) {
             }
             StudyCard {
                 Text(when (turn.status) { "running" -> "助手 · 正在分析"; "failed" -> "助手 · 分析失败"; else -> "助手 · 调试建议" }, fontWeight = FontWeight.Bold, color = if (turn.status == "failed") MaterialTheme.colorScheme.error else Teal)
-                Text(if (turn.status == "running") "正在等待模型返回…" else turn.answer, color = Ink, lineHeight = 22.sp)
+                Text(if (turn.status == "running") "正在分析…" else turn.answer, color = Ink, lineHeight = 22.sp)
             }
         }
     }
@@ -202,7 +203,6 @@ fun DebugScreen(model: AssistantViewModel, onBack: () -> Unit) {
             FilterChip(selected = false, onClick = { model.feedback = listOf(model.feedback.takeIf { it.isNotBlank() }, prompt).filterNotNull().joinToString("\n\n").take(8000) }, label = { Text(label) }, enabled = !model.actionBusy)
         }
     }
-    Text("分步提示会发送给模型，实际答复取决于模型能力。", color = Muted, style = MaterialTheme.typography.bodySmall)
     StudyField(value = model.feedback, onValueChange = { model.feedback = it }, label = "报错或测试结果", placeholder = "例如：ZeroDivisionError: division by zero", lines = 3, enabled = !model.actionBusy)
     PrimaryAction(if (model.actionBusy) "正在分析…" else "发送反馈", onClick = model::requestDebug, enabled = !model.busy && !model.actionBusy)
     model.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -279,6 +279,6 @@ fun SettingsScreen(model: AssistantViewModel) {
     if (saved) Text("服务地址已保存；访问令牌仅保留至应用退出。", color = Teal)
     StudyCard {
         Text("连接说明", fontWeight = FontWeight.Bold)
-        Text("模拟器调试可使用 10.0.2.2 访问本机服务；也可在 adb reverse 端口转发后使用 127.0.0.1。其他地址需要 HTTPS。请勿把模型 API 密钥填入应用。", color = Muted, lineHeight = 22.sp)
+        Text("请输入服务提供方给出的地址和访问令牌。请勿在此填写模型 API 密钥。", color = Muted, lineHeight = 22.sp)
     }
 }

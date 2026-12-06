@@ -5,8 +5,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import edu.xiaohang.assistant.network.ExecutionResult
@@ -22,10 +29,22 @@ fun ExpectedOutputInput(enabled: Boolean, checked: Boolean, onCheckedChange: (Bo
 
 @Composable
 fun ExecutionResultCard(result: ExecutionResult, compare: Boolean, expected: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(result) { mutableStateOf("") }
     StudyCard {
-        Text(when (result.status) { "timeout" -> "执行超时"; "output_limit" -> "输出超出限制"; else -> "执行结束 · 退出码 ${result.exitCode}" }, fontWeight = FontWeight.Bold)
+        Text(when (result.status) {
+            "timeout" -> "执行超时"
+            "output_limit" -> "输出超出限制"
+            "cancelled" -> "已停止运行"
+            "finished" -> if (result.exitCode == 0) "运行结束 · 退出码 0" else "程序异常结束 · 退出码 ${result.exitCode}"
+            else -> "执行状态：${result.status}"
+        }, fontWeight = FontWeight.Bold)
+        if (result.status in setOf("timeout", "cancelled")) Text("以下为终止前已收到的输出，可能不完整。", color = Muted, style = MaterialTheme.typography.bodySmall)
         Text("标准输出：\n${result.stdout.ifEmpty { "（空）" }}", fontFamily = FontFamily.Monospace)
+        if (result.stdout.isNotEmpty()) TextButton(onClick = { clipboard.setText(AnnotatedString(result.stdout)); copied = "已复制标准输出。" }) { Text("复制标准输出") }
         if (result.stderr.isNotBlank()) Text("错误输出：\n${result.stderr}", fontFamily = FontFamily.Monospace)
+        if (result.stderr.isNotEmpty()) TextButton(onClick = { clipboard.setText(AnnotatedString(result.stderr)); copied = "已复制错误输出。" }) { Text("复制错误输出") }
+        if (copied.isNotEmpty()) Text(copied, color = Muted, style = MaterialTheme.typography.bodySmall)
         if (compare) {
             Text("预期输出：\n${expected.ifEmpty { "（空）" }}", fontFamily = FontFamily.Monospace)
             val comparable = result.status == "finished" && result.exitCode == 0

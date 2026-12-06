@@ -20,12 +20,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import edu.xiaohang.assistant.data.TaskRecord
 
 private enum class Page { HOME, TASK, WORKSPACE, CODE, DEBUG, RUN, HISTORY, SETTINGS }
 
@@ -38,6 +40,7 @@ fun AssistantApp(
     var pageName by rememberSaveable { mutableStateOf(Page.HOME.name) }
     var debugReturnPage by rememberSaveable { mutableStateOf(Page.CODE.name) }
     var templateToConfirm by rememberSaveable { mutableStateOf<String?>(null) }
+    var recordToConfirm by remember { mutableStateOf<TaskRecord?>(null) }
     val page = Page.valueOf(pageName)
     fun go(target: Page) { pageName = target.name }
     fun back() {
@@ -66,6 +69,12 @@ fun AssistantApp(
             }) { Text("加载示例") } },
             dismissButton = { TextButton(onClick = { templateToConfirm = null }) { Text("保留输入") } },
         )
+    }
+    recordToConfirm?.let { record ->
+        AlertDialog(onDismissRequest = { recordToConfirm = null }, title = { Text("替换当前任务草稿？") },
+            text = { Text("打开历史任务会替换当前表单草稿；已保存的历史任务不会改变。") },
+            confirmButton = { TextButton(onClick = { model.openRecord(record); recordToConfirm = null; go(Page.WORKSPACE) }) { Text("打开") } },
+            dismissButton = { TextButton(onClick = { recordToConfirm = null }) { Text("取消") } })
     }
 
     Scaffold(
@@ -116,7 +125,12 @@ fun AssistantApp(
                     Page.RUN -> RunnerScreen(model, onSettings = onConnectionSettings ?: { go(Page.SETTINGS) }, onDebug = { expected ->
                         model.prepareRunnerDebug(expected); debugReturnPage = Page.RUN.name; go(Page.DEBUG)
                     })
-                    Page.HISTORY -> HistoryScreen(model, onOpen = { record -> model.openRecord(record); go(Page.WORKSPACE) }, onNew = { go(Page.TASK) })
+                    Page.HISTORY -> HistoryScreen(model, onOpen = { record ->
+                        if (model.hasDraft() && (model.requirement != record.input.requirement || model.language != record.input.language ||
+                                model.constraints != record.input.constraints || model.existingCode != record.input.existingCode || model.examples != record.input.examples)) {
+                            recordToConfirm = record
+                        } else { model.openRecord(record); go(Page.WORKSPACE) }
+                    }, onNew = { go(Page.TASK) })
                     Page.SETTINGS -> if (connectionSettings != null) connectionSettings() else SettingsScreen(model)
                 }
             }

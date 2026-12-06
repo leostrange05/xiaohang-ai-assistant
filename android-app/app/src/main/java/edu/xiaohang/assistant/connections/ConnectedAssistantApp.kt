@@ -95,7 +95,7 @@ fun ConnectedAssistantApp(model: AssistantViewModel = viewModel()) {
             model.results.forEach { stage ->
                 Text(stage.title + if (stage.raw.isBlank()) "：尚无成功结果" else AccessAttribution.describe(stage.raw))
             }
-            Text("记录来自实际响应；成功返回不表示代码已经执行或通过测试。", style = MaterialTheme.typography.bodySmall)
+            Text("模型回复不代表代码已通过测试。", style = MaterialTheme.typography.bodySmall)
         } }, confirmButton = { TextButton(onClick = { sourcesOpen = false }) { Text("关闭") } })
 }
 
@@ -104,13 +104,13 @@ private fun ConnectionSummary(config: AccessConfig, enabled: Boolean, onOpen: ()
     Text("使用模式与连接", style = MaterialTheme.typography.headlineSmall)
     Text(config.mode.title, style = MaterialTheme.typography.titleMedium)
     if (config.mode == AccessMode.CUSTOM) {
-        Text("模型请求由手机直接发送，使用你自己的 API。")
+        Text("使用你自己的 API，手机直接连接模型服务。")
         Text(config.apiModel.ifBlank { "尚未选择模型" })
     } else {
         Text(if (config.paired) "已绑定：${config.deviceName}" else "尚未绑定电脑，扫码即可连接。")
-        Text("模型方案与调用额度由电脑管理员分配，手机无需填写模型密钥。")
+        Text("模型和调用额度由电脑管理员设置。")
     }
-    Text("编译运行代码需要已绑定的电脑开启隔离运行服务。", style = MaterialTheme.typography.bodySmall)
+    Text("运行 C 代码或选择电脑运行 Python 时，需要先绑定电脑并开启运行服务。", style = MaterialTheme.typography.bodySmall)
     Button(onClick = onOpen, enabled = enabled) { Text("接入设置 / 扫码绑定") }
     Text("数据与权限", style = MaterialTheme.typography.titleMedium)
     Text("相机权限只在扫码绑定时申请；拒绝后仍可粘贴配对文本。任务、代码和调试反馈在请求时会发送至所选服务，请勿输入密钥或不愿发送的个人信息。", style = MaterialTheme.typography.bodySmall)
@@ -251,10 +251,10 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                         Checkbox(jsonMode, { jsonMode = it }, enabled = !working)
                         Text("兼容站点支持 JSON 输出（可选）", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("支持 OpenAI 兼容 Chat Completions。DeepSeek 官方自动采用 JSON 输出并关闭思考模式。", style = MaterialTheme.typography.bodySmall)
+                    Text("支持 OpenAI 兼容接口。", style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
-                Text(if (mode == AccessMode.CUSTOM) "绑定电脑（仅运行代码时需要）" else "电脑授权", style = MaterialTheme.typography.titleSmall)
+                Text(if (mode == AccessMode.CUSTOM) "绑定电脑（电脑运行代码时需要）" else "电脑授权", style = MaterialTheme.typography.titleSmall)
                 if (binding.paired) {
                     Text("已绑定：${binding.deviceName}")
                     Text(binding.computerBaseUrl, style = MaterialTheme.typography.bodySmall)
@@ -265,7 +265,7 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                     }
                 } else Text(if (mode == AccessMode.BASIC) "连接同一热点后，扫描电脑控制台中的配对码。" else "模型 API 直接从手机调用，无需绑定电脑。", style = MaterialTheme.typography.bodySmall)
                 ConnectionField("这台手机的名称", deviceName, { deviceName = it.take(60) }, !working)
-                Text("扫码时才会申请相机权限；也可以不授权，直接粘贴配对文本。", style = MaterialTheme.typography.bodySmall)
+                Text("也可以粘贴配对文本，无需使用相机。", style = MaterialTheme.typography.bodySmall)
                 Button(enabled = !working && deviceName.isNotBlank(), onClick = {
                     cameraNotice = null
                     when {
@@ -303,7 +303,7 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                 }) { Text("测试调用") }
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall,
                     color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                Text("配置加密保存在本机；运行任务时不能切换来源。", style = MaterialTheme.typography.bodySmall)
+                Text("接入凭据加密保存在本机。", style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(enabled = !working, onClick = onDismiss) { Text("取消") }
                     Button(enabled = !working, onClick = {

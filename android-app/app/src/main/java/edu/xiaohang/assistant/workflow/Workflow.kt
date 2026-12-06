@@ -47,7 +47,7 @@ fun contextFor(input: TaskInput, stages: List<StageResult>, code: String? = null
 }
 
 fun validateStage(role: String, raw: String): JSONObject {
-    val obj = try { JSONObject(raw) } catch (_: Exception) { throw IOException("模型回答不是有效的结构化内容") }
+    val obj = try { JSONObject(raw) } catch (_: Exception) { throw IOException("模型回答格式有误，请重试") }
     val fields = when (role) {
         "analyst" -> listOf("goal", "inputs_outputs", "constraints", "open_questions")
         "generator" -> listOf("code", "explanation", "key_points", "assumptions")
@@ -56,7 +56,7 @@ fun validateStage(role: String, raw: String): JSONObject {
         "debugger" -> listOf("evidence", "possible_causes", "suggestions", "verification_steps", "needs_more_info")
         else -> throw IOException("未知角色")
     }
-    if (fields.any { !obj.has(it) || obj.isNull(it) }) throw IOException("模型回答缺少必要字段")
+    if (fields.any { !obj.has(it) || obj.isNull(it) }) throw IOException("模型回答不完整，请重试")
     val arrays = when (role) {
         "analyst" -> listOf("constraints", "open_questions")
         "generator" -> listOf("key_points", "assumptions")
@@ -64,8 +64,8 @@ fun validateStage(role: String, raw: String): JSONObject {
         "reviser" -> listOf("changes")
         else -> listOf("evidence", "possible_causes", "suggestions", "verification_steps")
     }
-    if (arrays.any { obj.optJSONArray(it) == null }) throw IOException("模型回答字段类型无效")
-    if (role == "debugger" && obj.opt("needs_more_info") !is Boolean) throw IOException("调试反馈字段类型无效")
+    if (arrays.any { obj.optJSONArray(it) == null }) throw IOException("模型回答格式有误，请重试")
+    if (role == "debugger" && obj.opt("needs_more_info") !is Boolean) throw IOException("调试回答格式有误，请重试")
     if (role in setOf("generator", "reviser")) {
         if (obj.opt("code") !is String) throw IOException("模型返回的代码格式无效")
         val code = obj.optString("code").trim()
@@ -101,7 +101,7 @@ class RealWorkflow(private val client: ModelServiceClient) : WorkflowGateway {
         val stages = initial.toMutableList()
         for (i in startAt until stages.size) {
             if (stages.take(i).any { it.status != "succeeded" }) throw IOException("前序阶段未完成")
-            stages[i] = stages[i].copy(status = "running", content = "正在调用模型…", raw = "")
+            stages[i] = stages[i].copy(status = "running", content = "正在处理…", raw = "")
             onUpdate(stages.toList())
             try {
                 val stage = stages[i]
@@ -133,7 +133,6 @@ object CourseExamples {
 
 int main(void) {
     int n, values[100], max;
-    printf("请输入整数个数：");
     if (scanf("%d", &n) != 1 || n < 0 || n > 100) {
         printf("请输入 0 到 100 之间的数量。\n");
         return 1;
@@ -156,7 +155,7 @@ int main(void) {
     return 0;
 }"""
 
-    val pythonCode = """raw = input("请输入成绩，以空格分隔：").strip()
+    val pythonCode = """raw = input().strip()
 
 if not raw:
     print("没有可处理的数据。")
@@ -171,14 +170,14 @@ else:
     data class Exercise(val id: String, val language: String, val title: String, val topic: String,
                         val requirement: String, val constraints: String, val code: String = "", val example: String = "")
     val exercises: List<Exercise> by lazy { listOf(
-        Exercise("c_array", "C", C_TITLE, "数组与循环 · 处理空输入", C_REQUIREMENT, C_CONSTRAINTS, cCode),
-        Exercise("c_function", "C", "函数求阶乘", "函数 · 递归与边界", "编写函数计算非负整数阶乘，处理 0 与负数输入。", "使用标准 C，并说明整数范围限制。"),
-        Exercise("c_pointer", "C", "指针交换整数", "指针 · 函数参数", "使用指针参数编写交换两个整数的函数。", "使用标准 C；考虑指针参数的有效性。"),
-        Exercise("c_string", "C", "统计字符", "字符数组 · 循环", "读取一行文本，统计其中英文字母的个数。", "注意输入长度和大小写。"),
-        Exercise("py_average", "Python", PYTHON_TITLE, "列表与函数 · 理解空输入", PYTHON_REQUIREMENT, PYTHON_CONSTRAINTS, pythonCode),
-        Exercise("py_list", "Python", "列表去重", "列表 · 顺序与边界", "读取一行以空格分隔的整数，去重并保持原始顺序。", "处理空输入和无效数字；仅使用标准库。"),
-        Exercise("py_string", "Python", "字符串统计", "字符串 · 字典", "统计输入文本中每个字符出现的次数。", "处理空字符串，说明输出顺序。"),
-        Exercise("py_function", "Python", "函数与除零", "函数 · 异常处理", "实现一个计算平均值的函数，并处理没有数据的情况。", "不使用第三方库；说明空列表的处理。")
+        Exercise("c_array", "C", C_TITLE, "数组与循环 · 处理空输入", C_REQUIREMENT, C_CONSTRAINTS, cCode, "输入：3 1 5 2\n输出：最大值：5"),
+        Exercise("c_function", "C", "函数求阶乘", "函数 · 递归与边界", "编写函数计算非负整数阶乘，处理 0 与负数输入。", "使用标准 C，并说明整数范围限制。", example = "输入：5\n输出：120"),
+        Exercise("c_pointer", "C", "指针交换整数", "指针 · 函数参数", "使用指针参数编写交换两个整数的函数。", "使用标准 C；考虑指针参数的有效性。", example = "输入：a=3，b=5\n交换后：a=5，b=3"),
+        Exercise("c_string", "C", "统计字符", "字符数组 · 循环", "读取一行文本，统计其中英文字母的个数。", "注意输入长度和大小写。", example = "输入：Hi 123!\n输出：2"),
+        Exercise("py_average", "Python", PYTHON_TITLE, "列表与函数 · 理解空输入", PYTHON_REQUIREMENT, PYTHON_CONSTRAINTS, pythonCode, "输入：60 80 100\n输出：平均值：80.00"),
+        Exercise("py_list", "Python", "列表去重", "列表 · 顺序与边界", "读取一行以空格分隔的整数，去重并保持原始顺序。", "处理空输入和无效数字；仅使用标准库。", example = "输入：2 1 2 3 1\n输出：2 1 3"),
+        Exercise("py_string", "Python", "字符串统计", "字符串 · 字典", "统计输入文本中每个字符出现的次数。", "处理空字符串，说明输出顺序。", example = "输入：aba\n输出：a 出现 2 次，b 出现 1 次"),
+        Exercise("py_function", "Python", "函数与除零", "函数 · 异常处理", "实现一个计算平均值的函数，并处理没有数据的情况。", "不使用第三方库；说明空列表的处理。", example = "输入：[60, 80, 100]\n输出：80")
     ) }
     fun find(id: String): Exercise? = exercises.firstOrNull { it.id == id }
 }
