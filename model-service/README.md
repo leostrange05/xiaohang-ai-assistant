@@ -1,6 +1,6 @@
 # 模型与隔离执行服务
 
-**新版接入入口：** 基础模式通过仓库根目录 `Xiaohang-Desktop-Console.cmd` 生成 HTTPS 配对码，手机扫码后由电脑逐台分配模型。高级模式可直接使用自己的 API。配置与协议见 [API.md](../API.md)。下面保留同学原标准库入口 `python app.py` 和隔离执行器的旧用法；旧入口不提供扫码或设备授权。新版复用原执行器，需要 `XH_RUNNER_ENABLED=true` 才开放执行。
+**新版接入入口：** 在 Windows PowerShell / 本目录执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-console.ps1` 打开电脑控制台，生成 HTTPS 配对码，手机扫码后由电脑逐台分配模型。高级模式可直接使用自己的 API。配置与协议见 [电脑控制台](../docs/local-console.md) 和 [接口说明](../docs/interface-draft.md)。下面保留同学原标准库入口 `python app.py` 和隔离执行器的旧用法；旧入口不提供扫码或设备授权。新版复用原执行器，需要 `XH_RUNNER_ENABLED=true` 才开放执行。
 
 Python 标准库实现的本地服务，接收安卓端的角色请求，调用可配置的 OpenAI 兼容聊天接口；模型 API 密钥只放在服务端。默认监听 `127.0.0.1:8765`，不包含模型密钥或任何默认真实模型。
 

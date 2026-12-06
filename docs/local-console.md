@@ -1,10 +1,10 @@
 # 电脑服务控制台
 
-更新：2026-12-06。入口：仓库根目录 `Xiaohang-Desktop-Console.cmd`。白底、左下角淡色芙莉莲；不加载外部脚本、字体或统计服务。
+更新：2026-12-06。入口：[model-service/start-console.ps1](../model-service/start-console.ps1)；本机可双击仓库根目录的 `Xiaohang-Desktop-Console.cmd`（本地文件，不随仓库分发）。白底、左下角淡色芙莉莲；不加载外部脚本、字体或统计服务。
 
 ## 日常操作
 
-1. 电脑连接手机热点，双击启动入口。
+1. 电脑连接手机热点。在 **Windows PowerShell / 仓库根目录** 执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\model-service\start-console.ps1`；本机也可双击根目录的 `Xiaohang-Desktop-Console.cmd`。
 2. “模型配置”填写 DeepSeek 官方密钥和模型 ID，保存。4B 尚未部署时保持其地址与型号空白。
 3. “手机管理”选择热点网卡地址与新手机默认方案，点击“生成配对码”。服务自动启用 HTTPS；首次若防火墙拦截，点“允许热点访问”并确认 Windows 管理员提示。
 4. 手机安装新版 APK，在“接入设置 → 基础模式 → 扫码绑定电脑”扫描。相机不便时可以复制 / 粘贴配对文本。
@@ -48,7 +48,7 @@
 .\start-console.ps1 -Port 18765 -ApiPort 8766
 ```
 
-控制台只停止自己启动的服务，不杀其他占用端口的进程；模型下载、训练和推理进程启动不在控制台功能内。Docker 仅用于代码运行，沿用现有执行器。完整配置及错误码见 [API.md](../API.md)。
+控制台只停止自己启动的服务，不杀其他占用端口的进程；模型下载、训练和推理进程启动不在控制台功能内。Docker 仅用于代码运行，沿用现有执行器。接口及错误码见 [接口说明](interface-draft.md)。本机详细配置记录位于根目录 `API.md`，不随仓库分发。
 
 ## 验证方式与边界
 

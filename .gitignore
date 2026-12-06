@@ -17,6 +17,10 @@ local.properties
 .DS_Store
 Thumbs.db
 
+# Local-only API guide and desktop launcher
+/API.md
+/Xiaohang-Desktop-Console.cmd
+
 # Python environments and caches
 __pycache__/
 *.py[cod]

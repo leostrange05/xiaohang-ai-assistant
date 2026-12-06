@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import edu.xiaohang.assistant.BuildConfig
 import edu.xiaohang.assistant.data.TaskRecord
 import edu.xiaohang.assistant.data.TaskStore
+import edu.xiaohang.assistant.data.DebugTurn
 import edu.xiaohang.assistant.network.ExecutionResult
 import edu.xiaohang.assistant.connections.AccessClientFactory
 import edu.xiaohang.assistant.connections.AccessAttribution
@@ -64,6 +65,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     var debugResult by mutableStateOf("")
         private set
     private var debugHistory = "[]"
+    var debugConversation by mutableStateOf<List<DebugTurn>>(emptyList())
+        private set
     var records by mutableStateOf<List<TaskRecord>>(emptyList())
         private set
     var results by mutableStateOf<List<StageResult>>(emptyList())
@@ -117,7 +120,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private fun snapshot() {
         val input = submittedInput ?: return
         val id = taskId ?: return
-        saves.trySend(StoreOperation.Save(TaskRecord(id, input, results, feedback, debugResult, debugHistory, rememberContext, System.currentTimeMillis())))
+        saves.trySend(StoreOperation.Save(TaskRecord(id, input, results, feedback, debugResult, debugHistory, rememberContext, System.currentTimeMillis(), debugConversation)))
     }
     fun refreshHistory() {
         viewModelScope.launch { try { records = withContext(Dispatchers.IO) { store.list() } } catch (_: Exception) { actionError = "无法读取历史记录" } }
@@ -128,12 +131,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         requirement = record.input.requirement; language = record.input.language; constraints = record.input.constraints
         existingCode = record.input.existingCode; examples = record.input.examples; showThoughtFirst = record.input.showThoughtFirst
         feedback = record.feedback; debugResult = record.debugResult; debugHistory = record.debugHistory; rememberContext = record.rememberContext
+        debugConversation = record.debugConversation
         executionResult = null; error = null; actionError = null
     }
     fun deleteRecord(record: TaskRecord) {
         if (busy || actionBusy) return
         saves.trySend(StoreOperation.Delete(record.id))
-        if (taskId == record.id) { taskId = null; submittedInput = null; results = emptyList(); debugResult = "" }
+        if (taskId == record.id) { taskId = null; submittedInput = null; results = emptyList(); debugResult = ""; debugConversation = emptyList() }
     }
     fun clearMemory() {
         if (busy || actionBusy) return
@@ -150,7 +154,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         error = null; actionError = null
         submittedInput = TaskInput(requirement.trim(), language, constraints.trim(), existingCode, examples, showThoughtFirst)
         taskId = UUID.randomUUID().toString(); results = emptyStages(); rememberContext = true
-        feedback = ""; debugResult = ""; debugHistory = "[]"; executionResult = null
+        feedback = ""; debugResult = ""; debugHistory = "[]"; debugConversation = emptyList(); executionResult = null
         startStages(0); onStart()
     }
     fun retryFailed() {
@@ -178,27 +182,36 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val input = submittedInput ?: return
         if (busy || actionBusy) return
         if (feedback.isBlank()) { actionError = "请先填写报错或测试结果"; return }
+        if (feedback.length > 8000) { actionError = "反馈内容请控制在 8000 字以内"; return }
         val code = currentCode().ifBlank { input.existingCode }
         if (code.isBlank()) { actionError = "没有可供分析的代码"; return }
+        val question = feedback.trim()
         actionBusy = true; actionError = null; debugResult = ""
+        debugConversation = debugConversation + DebugTurn(question, "", "running", System.currentTimeMillis())
+        val turnIndex = debugConversation.lastIndex
         snapshot()
-        val context = contextFor(input, if (rememberContext) results else emptyList(), code, feedback)
+        val context = contextFor(input, if (rememberContext) results else emptyList(), code, question)
             .put("debug_history", if (rememberContext) JSONArray(debugHistory) else JSONArray()).toString()
         viewModelScope.launch {
             try {
                 val response = client().request(ModelRequest("debugger", input.language, "根据代码和报错提供定位依据与修复建议", context))
                 debugResult = displayStage("debugger", validateStage("debugger", response.content)) + AccessAttribution.describe(response.content)
+                debugConversation = debugConversation.toMutableList().also { it[turnIndex] = it[turnIndex].copy(answer = debugResult, status = "succeeded") }
                 if (rememberContext) {
                     val previous = JSONArray(debugHistory)
                     val turns = JSONArray()
                     for (i in maxOf(0, previous.length() - 9) until previous.length()) turns.put(previous.get(i))
-                    turns.put(JSONObject().put("feedback", feedback).put("answer", debugResult))
+                    turns.put(JSONObject().put("feedback", question).put("answer", debugResult))
                     debugHistory = turns.toString()
                 }
+                feedback = ""
                 snapshot()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { actionError = e.message ?: "调试请求失败" }
-            finally { actionBusy = false }
+            catch (e: Exception) {
+                val message = e.message ?: "调试请求失败"
+                debugConversation = debugConversation.toMutableList().also { it[turnIndex] = it[turnIndex].copy(answer = message, status = "failed") }
+                snapshot()
+            } finally { actionBusy = false }
         }
     }
     fun executeCode(code: String) {

@@ -2,13 +2,13 @@
 
 本文记录仓库当前实现，供组员联调；接口变更须同步调用方、服务端和示例。电脑协作模式已确定使用 DeepSeek 官方接口，具体模型 ID、密钥及微调 4B 服务待配置；当前流程已通过测试替身联调，尚未完成真实模型验收。
 
-**2026-12-06 集成：** 保留同学的阶段、存储和执行协议；手机采用基础 / 高级模式。基础模式新增扫码授权与按设备分配模型。配置与启动见 [API.md](../API.md)，实现关系见 [接入说明](model-access.md)。
+**2026-12-06 集成：** 保留同学的阶段、存储和执行协议；手机采用基础 / 高级模式。基础模式新增扫码授权与按设备分配模型。配置与启动见 [电脑控制台](local-console.md)，实现关系见 [接入说明](model-access.md)。
 
 ## 架构与连接
 
 安卓端调度四阶段并保存任务。高级模式直接调用用户配置的模型；基础模式经扫码确认的 HTTPS 连接电脑，由电脑按该设备的授权选择模型。隔离运行始终经过电脑，App 不直接连接 Docker。接入实现以 [AccessClient.kt](../android-app/app/src/main/java/edu/xiaohang/assistant/connections/AccessClient.kt) 与 [C 服务入口](../model-service/xiaohang_service/app.py) 为准；沿用原 `ModelServiceClient` 接口、角色校验和执行器。
 
-- 日常运行 `Xiaohang-Desktop-Console.cmd`，控制台生成一次性二维码并启动 HTTPS API；手机无需手填基础地址。`python -m xiaohang_service --port 8765` 保留作本机维护入口，单独运行它不会开启扫码。
+- 日常通过 `model-service/start-console.ps1` 启动控制台（操作见 [电脑控制台](local-console.md)），生成一次性二维码并启动 HTTPS API；手机无需手填基础地址。本机另有根目录的 `Xiaohang-Desktop-Console.cmd` 快捷入口，仅本地保留。`python -m xiaohang_service --port 8765` 保留作本机维护入口，单独运行它不会开启扫码。
 - 安卓端设置基础地址，可保留部署路径前缀，不能附带具体接口路径、查询参数或凭据。客户端发送 `Content-Type: application/json; charset=utf-8`，不跟随重定向，连接超时 15 秒、读取超时 90 秒。
 - `POST /v1/pair` 使用一次性 code/name 配对，返回独立手机凭据；后续业务用 `Authorization: Bearer <device_token>`。`GET /v1/device` 返回方案、版本、额度。`XH_SERVICE_TOKEN` 为本机维护令牌，不放入 APK 或配对码。执行接口还需 `XH_RUNNER_ENABLED`。
 - `GET /health` 无需鉴权，返回 `status`、`provider`、`model`、`auth_required`；`GET /v1/capabilities` 返回协议版本、云端/混合配置状态和模型名。配置状态不证明上游模型可用。
@@ -74,4 +74,4 @@ POST 出错返回非 2xx 状态及 `{"success":false,"request_id":"请求ID","er
 
 设备停用为 403、撤销为 401、额度用完为 429；模型方案变更为 409，应新建任务重跑四阶段，不能沿用旧方案的前序结果。手机凭据不允许调用旧 `/v1/generate`、`/v1/debug` 或管理接口。
 
-任务、阶段及最近调试轮次存于安卓本地 SQLite；上下文清除和记录删除是现有操作。接入层给阶段原始 JSON 添加 `_xh_meta` 保存实际模式、模型和请求来源，沿用已有数据库结构。配置与部署方法见 [API.md](../API.md)，当前为非流式 Chat Completions；模型名称、密钥及微调服务需部署者配置，协议不兼容时须明确反馈并适配。
+任务、阶段及可查看的调试对话存于安卓本地 SQLite；只有最近最多 10 轮成功的调试对话会作为模型上下文。清除记忆会清空后续传入的约束、阶段与调试上下文，但已展示的对话仍保留；删除任务则删除关联记录。接入层给阶段原始 JSON 添加 `_xh_meta` 保存实际模式、模型和请求来源。配置与部署方法见 [电脑控制台](local-console.md)，当前为非流式 Chat Completions；模型名称、密钥及微调服务需部署者配置，协议不兼容时须明确反馈并适配。

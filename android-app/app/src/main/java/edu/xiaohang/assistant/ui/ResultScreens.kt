@@ -75,7 +75,7 @@ fun WorkspaceScreen(model: AssistantViewModel, onBack: () -> Unit, onCode: () ->
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
         title = { Text("清除约束记忆？") },
-        text = { Text("后续调试不再传入约束、阶段结果和之前的调试轮次；当前题目和代码仍会发送，现有结果仍可查看。") },
+        text = { Text("后续调试不再传入约束、阶段结果和之前的调试轮次；当前题目和代码仍会发送，现有结果和对话记录仍可查看。") },
         confirmButton = { TextButton(onClick = { model.clearMemory(); confirmClear = false }) { Text("清除") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
     )
@@ -131,12 +131,30 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: () -> Uni
 
 @Composable
 fun DebugScreen(model: AssistantViewModel, onBack: () -> Unit) {
-    PageHeader("报错反馈", "把编译信息或测试结果带回来，一起定位问题。", onBack)
-    InfoNotice(if (model.rememberContext) "模型会结合当前代码、任务约束和之前的调试轮次给出建议；建议不代表已实际验证。" else "约束记忆已清除；模型仅结合当前题目、代码和本次反馈给出建议。")
-    StudyField(value = model.feedback, onValueChange = { model.feedback = it }, label = "报错或测试结果", placeholder = "例如：ZeroDivisionError: division by zero", lines = 5, enabled = !model.actionBusy)
-    PrimaryAction(if (model.actionBusy) "正在分析…" else "提交分析", onClick = model::requestDebug, enabled = !model.busy && !model.actionBusy)
+    PageHeader("调试对话", "结合当前任务，多次反馈报错或测试结果。", onBack)
+    InfoNotice(if (model.rememberContext) "后续分析会参考任务约束及最近 10 轮成功的调试对话；模型建议不代表已实际验证。" else "约束记忆已清除，历史对话仍可查看，但不会传入后续请求。")
+    if (model.debugConversation.isEmpty()) {
+        StudyCard { Text("从一次报错开始", fontWeight = FontWeight.Bold, color = Ink); Text("粘贴编译报错、运行结果或你想追问的问题。", color = Muted) }
+    } else {
+        SectionHeading("对话记录", "保存在当前任务中，失败的请求不会进入模型上下文")
+        model.debugConversation.forEach { turn ->
+            StudyCard(color = BlueSoft) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("我", fontWeight = FontWeight.Bold, color = Blue)
+                    if (turn.createdAt > 0) Text(SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(turn.createdAt)), color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(turn.feedback, color = Ink, lineHeight = 22.sp)
+            }
+            StudyCard {
+                Text(when (turn.status) { "running" -> "助手 · 正在分析"; "failed" -> "助手 · 分析失败"; else -> "助手 · 调试建议" }, fontWeight = FontWeight.Bold, color = if (turn.status == "failed") MaterialTheme.colorScheme.error else Teal)
+                Text(if (turn.status == "running") "正在等待模型返回…" else turn.answer, color = Ink, lineHeight = 22.sp)
+            }
+        }
+    }
+    SectionHeading("继续反馈", "可直接粘贴报错、测试输入或实际输出")
+    StudyField(value = model.feedback, onValueChange = { model.feedback = it }, label = "报错或测试结果", placeholder = "例如：ZeroDivisionError: division by zero", lines = 3, enabled = !model.actionBusy)
+    PrimaryAction(if (model.actionBusy) "正在分析…" else "发送反馈", onClick = model::requestDebug, enabled = !model.busy && !model.actionBusy)
     model.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (model.debugResult.isNotBlank()) StudyCard { Tag("调试建议"); Text(model.debugResult, lineHeight = 22.sp) }
 }
 
 @Composable
