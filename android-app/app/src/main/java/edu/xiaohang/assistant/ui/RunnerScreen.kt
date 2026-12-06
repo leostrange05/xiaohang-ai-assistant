@@ -50,7 +50,7 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit) {
     val editable = !model.busy && !model.actionBusy
 
     PageHeader("编译与运行", "粘贴代码，或从本机历史任务导入。")
-    InfoNotice("C 代码会先编译再运行，Python 代码直接运行。执行依赖已启动的服务和 Docker 容器，不需要配置模型。")
+    InfoNotice("C 代码会先编译再运行，Python 代码直接运行。两种模式都需要扫码绑定电脑，并由电脑开启代码运行服务；高级模式调用模型无需绑定。")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("C", "Python").forEach { language ->
             FilterChip(selected = model.runnerLanguage == language, onClick = {
@@ -81,7 +81,7 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit) {
             Text(result.limits, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
-    TextButton(onClick = onSettings) { Text("配置服务地址和令牌 ›") }
+    TextButton(onClick = onSettings) { Text("扫码绑定电脑 / 检查连接 ›") }
     Text("当前编辑内容仅保留在本次应用会话中；导入或修改不会更改历史任务。", color = Muted, style = MaterialTheme.typography.bodySmall)
 
     if (showHistory) AlertDialog(

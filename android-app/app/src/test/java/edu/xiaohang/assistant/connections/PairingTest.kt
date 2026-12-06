@@ -191,4 +191,16 @@ class PairingTest {
         assertThrows(java.io.IOException::class.java) { unpaired.validate(false) }
         assertEquals(0, server.requestCount)
     }
+
+    @Test fun pairedAdvancedPhoneCanRunCodeWithoutModelCredentials() = runBlocking {
+        enqueue(policy())
+        enqueue(JSONObject("""{"success":true,"status":"finished","stdout":"1\n","stderr":"","exit_code":0,"limits":{}}"""))
+        val result = AccessClient(config.copy(mode = AccessMode.CUSTOM)).execute("Python", "print(1)", "")
+        assertEquals(0, result.exitCode)
+        assertEquals("/v1/device", server.takeRequest().path)
+        val execution = server.takeRequest()
+        assertEquals("/v1/execute", execution.path)
+        assertEquals("Bearer ${config.computerToken}", execution.getHeader("Authorization"))
+        assertEquals(7, JSONObject(execution.body.readUtf8()).getInt("policy_version"))
+    }
 }

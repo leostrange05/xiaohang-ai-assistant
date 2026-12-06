@@ -167,7 +167,9 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
     }
 
     override suspend fun execute(language: String, code: String, stdin: String): ExecutionResult {
-        if (config.mode == AccessMode.BASIC && !config.paired) throw AccessFailure("pairing_required", "请先扫码绑定电脑")
+        if (config.mode in setOf(AccessMode.BASIC, AccessMode.CUSTOM) && !config.paired) {
+            throw AccessFailure("pairing_required", "编译运行需要电脑服务，请在接入设置中扫码绑定电脑。高级模式的模型调用无需绑定。")
+        }
         if (config.computerBaseUrl.isBlank()) throw AccessFailure("runner_unconfigured", "代码运行仍需电脑隔离服务；自主接入的模型调用不依赖它")
         val payload = JSONObject().put("language", language).put("code", code).put("stdin", stdin)
         if (config.paired) payload.put("policy_version", policyForWorkflow().revision)

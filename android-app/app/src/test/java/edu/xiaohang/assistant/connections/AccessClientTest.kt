@@ -267,11 +267,52 @@ class AccessClientTest {
         assertEquals(1, upstream.requestCount)
     }
 
-    @Test fun runnerDoesNotRequireApiKeyInCustomMode() = runBlocking {
+    @Test fun legacyRunnerStillWorksWithoutModelConfiguration() = runBlocking {
         computer.enqueue(mock("""{"success":true,"status":"finished","stdout":"1\n","stderr":"","exit_code":0,"limits":{"network":"none"}}"""))
-        assertEquals(0, AccessClient(config.copy(apiKey = "", apiModel = "")).execute("Python", "print(1)", "").exitCode)
+        assertEquals(0, AccessClient(config.copy(mode = AccessMode.CLOUD, apiKey = "", apiModel = "")).execute("Python", "print(1)", "").exitCode)
         assertEquals(0, upstream.requestCount)
         assertEquals("/v1/execute", computer.takeRequest().path)
+    }
+
+    @Test fun unpairedPhoneDoesNotTryLegacyComputerAddressForExecution() {
+        for (mode in listOf(AccessMode.BASIC, AccessMode.CUSTOM)) {
+            val error = failure { AccessClient(config.copy(mode = mode)).execute("C", "int main(){return 0;}", "") }
+            assertEquals("pairing_required", error.code)
+            assertTrue(error.message.orEmpty().contains("扫码绑定电脑"))
+        }
+        assertEquals(0, computer.requestCount)
+        assertEquals(0, upstream.requestCount)
+    }
+
+    @Test fun analysisAcceptsDeepseekInputOutputListsAndPassesThemToGenerator() = runBlocking {
+        upstream.enqueue(mock(reply("""{"goal":"数组最大值","inputs_outputs":{"inputs":["一组整数","元素个数"],"outputs":["最大值","空数组时提示"]},"constraints":[],"open_questions":[]}""")))
+        upstream.enqueue(mock(reply("bad JSON"))) // Stop after inspecting the generated-stage request.
+        val states = RealWorkflow(AccessClient(config)).run(TaskInput("数组最大值", "C", ""), emptyStages(), 0) {}
+        assertEquals("succeeded", states[0].status)
+        assertEquals("failed", states[1].status)
+        val normalized = JSONObject(states[0].raw).getString("inputs_outputs")
+        assertEquals("输入：一组整数；元素个数\n输出：最大值；空数组时提示", normalized)
+        upstream.takeRequest()
+        val generator = JSONObject(upstream.takeRequest().body.readUtf8())
+        val context = JSONObject(generator.getJSONArray("messages").getJSONObject(1).getString("content"))
+        assertEquals(normalized, context.getJSONObject("previous_stages").getJSONObject("analyst").getString("inputs_outputs"))
+    }
+
+    @Test fun analysisDoesNotInventMissingInputsOutputsOrAcceptInvalidTypes() {
+        for (io in listOf("{}", """{"inputs":["x"]}""", """{"inputs":null,"outputs":["y"]}""",
+            """{"inputs":[{"bad":"object"}],"outputs":["y"]}""", """{"inputs":["x"],"outputs":["y"],"extra":"keep this"}""")) {
+            val content = JSONObject().put("goal", "任务").put("inputs_outputs", JSONObject(io))
+                .put("constraints", JSONArray()).put("open_questions", JSONArray())
+            assertEquals("invalid_stage_output", failure { AgentContract.parse("analyst", content.toString()) }.code)
+        }
+    }
+
+    @Test fun analysisAcceptsTextPairsAndWindowsMarkdownFences() {
+        val content = """{"goal":"任务","inputs_outputs":{"inputs":"整数","outputs":"最大值"},"constraints":[],"open_questions":[]}"""
+        assertEquals("输入：整数\n输出：最大值", AgentContract.parse("analyst", "```JSON\r\n$content\r\n```").getString("inputs_outputs"))
+        val error = failure { AgentContract.parse("analyst", """{"goal":"任务"}""") }
+        assertTrue(error.message.orEmpty().contains("inputs_outputs"))
+        assertFalse(error.message.orEmpty().contains("调整请求"))
     }
 
     @Test fun capabilitiesDescribeConfigurationOnly() = runBlocking {

@@ -117,6 +117,40 @@ def test_hybrid_missing_configuration_rejects_analyst_before_any_charge():
     assert not cloud.calls
 
 
+def test_analysis_preserves_deepseek_structured_inputs_outputs(monkeypatch):
+    analysis = {
+        **RESULTS["analyst"],
+        "inputs_outputs": {
+            "inputs": ["一组整数", "元素个数"],
+            "outputs": ["最大值", "空数组时提示"],
+        },
+    }
+    monkeypatch.setitem(RESULTS, "analyst", analysis)
+    with TestClient(create_app(settings(), FixtureProvider("deepseek-fixture"))) as client:
+        response = client.post("/v1/agent", json=payload(), headers=AUTH)
+    assert response.status_code == 200
+    output = json.loads(response.json()["content"])
+    assert output["inputs_outputs"] == "输入：一组整数；元素个数\n输出：最大值；空数组时提示"
+
+
+@pytest.mark.parametrize(
+    "io",
+    [
+        {},
+        {"inputs": ["x"]},
+        {"inputs": None, "outputs": ["y"]},
+        {"inputs": [{"bad": "object"}], "outputs": ["y"]},
+        {"inputs": ["x"], "outputs": ["y"], "extra": "keep this"},
+    ],
+)
+def test_analysis_rejects_incomplete_or_invalid_io_instead_of_inventing_fields(monkeypatch, io):
+    monkeypatch.setitem(RESULTS, "analyst", {**RESULTS["analyst"], "inputs_outputs": io})
+    with TestClient(create_app(settings(), FixtureProvider("deepseek-fixture"))) as client:
+        response = client.post("/v1/agent", json=payload(), headers=AUTH)
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "invalid_stage_output"
+
+
 def test_review_failure_does_not_fallback_to_deepseek():
     cloud, review = FixtureProvider("deepseek-fixture"), FixtureProvider("qwen4b-fixture")
     review.failure = ServiceError("upstream_unreachable", "4B 不可达", 502, True)
