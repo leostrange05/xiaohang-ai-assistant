@@ -1,6 +1,9 @@
 package edu.xiaohang.assistant.connections
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +21,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -59,6 +63,13 @@ fun ConnectedAssistantApp(model: AssistantViewModel = viewModel()) {
                     }
                 }
                 loadError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                if (model.busy || model.actionBusy) Text("当前任务正在处理；完成后可调整接入设置。", style = MaterialTheme.typography.bodySmall)
+                model.storageError?.let { message ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(message, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = model::dismissStorageError) { Text("知道了") }
+                    }
+                }
             }
         }
         Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
@@ -101,6 +112,9 @@ private fun ConnectionSummary(config: AccessConfig, enabled: Boolean, onOpen: ()
     }
     Text("编译运行代码需要已绑定的电脑开启隔离运行服务。", style = MaterialTheme.typography.bodySmall)
     Button(onClick = onOpen, enabled = enabled) { Text("接入设置 / 扫码绑定") }
+    Text("数据与权限", style = MaterialTheme.typography.titleMedium)
+    Text("相机权限只在扫码绑定时申请；拒绝后仍可粘贴配对文本。任务、代码和调试反馈在请求时会发送至所选服务，请勿输入密钥或不愿发送的个人信息。", style = MaterialTheme.typography.bodySmall)
+    Text("任务历史存储在本机，可在历史页面删除；接入凭据加密保存在本机，不随应用备份。服务端的数据保留方式取决于服务提供方。", style = MaterialTheme.typography.bodySmall)
 }
 
 object AccessAttribution {
@@ -115,6 +129,7 @@ object AccessAttribution {
 @Composable
 private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDismiss: () -> Unit,
                                  onSaved: (AccessConfig) -> Unit) {
+    val context = LocalContext.current
     var mode by rememberSaveable { mutableStateOf(if (initial.mode == AccessMode.CUSTOM) AccessMode.CUSTOM else AccessMode.BASIC) }
     var base by remember { mutableStateOf(initial.apiBaseUrl) }
     var model by remember { mutableStateOf(initial.apiModel) }
@@ -130,6 +145,7 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
     var policy by remember { mutableStateOf<DevicePolicy?>(null) }
     var pasteOpen by remember { mutableStateOf(false) }
     var pairingText by remember { mutableStateOf("") }
+    var cameraNotice by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
@@ -177,7 +193,22 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
         }
     }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
-        result.contents?.let(::pair)
+        val contents = result.contents
+        if (contents != null) pair(contents)
+        else cameraNotice = "未获取配对码；可重新扫码，或粘贴电脑上的配对文本。"
+    }
+    fun launchScanner() {
+        try {
+            scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("扫描自己信任的电脑控制台中的配对码")
+                .setBeepEnabled(false).setOrientationLocked(false))
+        } catch (_: Exception) {
+            cameraNotice = "无法打开相机，请使用“粘贴配对文本”绑定。"
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchScanner()
+        else cameraNotice = "未获得相机权限，可粘贴配对文本；如需扫码，请在系统设置中允许相机权限。"
     }
     LaunchedEffect(binding.deviceId) {
         if (binding.paired) {
@@ -234,11 +265,18 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                     }
                 } else Text(if (mode == AccessMode.BASIC) "连接同一热点后，扫描电脑控制台中的配对码。" else "模型 API 直接从手机调用，无需绑定电脑。", style = MaterialTheme.typography.bodySmall)
                 ConnectionField("这台手机的名称", deviceName, { deviceName = it.take(60) }, !working)
+                Text("扫码时才会申请相机权限；也可以不授权，直接粘贴配对文本。", style = MaterialTheme.typography.bodySmall)
                 Button(enabled = !working && deviceName.isNotBlank(), onClick = {
-                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("扫描自己信任的电脑控制台中的配对码")
-                        .setBeepEnabled(false).setOrientationLocked(false))
+                    cameraNotice = null
+                    when {
+                        !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> {
+                            cameraNotice = "此设备没有可用相机，请使用“粘贴配对文本”绑定。"
+                        }
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> launchScanner()
+                        else -> cameraPermission.launch(Manifest.permission.CAMERA)
+                    }
                 }) { Text(if (binding.paired) "重新扫码绑定" else "扫码绑定电脑") }
+                cameraNotice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 TextButton(enabled = !working, onClick = { pasteOpen = !pasteOpen }) { Text("无法扫码？粘贴配对文本") }
                 if (pasteOpen) {
                     OutlinedTextField(pairingText, { pairingText = it.take(8192) }, label = { Text("电脑控制台复制的配对文本") },

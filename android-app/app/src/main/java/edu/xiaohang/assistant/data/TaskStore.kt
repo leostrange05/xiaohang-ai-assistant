@@ -14,6 +14,8 @@ data class DebugTurn(
     val answer: String,
     val status: String,
     val createdAt: Long,
+    val codeLabel: String = "",
+    val code: String = "",
 )
 
 data class TaskRecord(
@@ -26,7 +28,12 @@ data class TaskRecord(
     val rememberContext: Boolean,
     val updated: Long,
     val debugConversation: List<DebugTurn> = emptyList(),
+    val debugCode: String = "",
+    val debugCodeLabel: String = "",
+    val title: String = "",
 )
+
+data class TaskListResult(val records: List<TaskRecord>, val unreadableCount: Int)
 
 class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -49,16 +56,18 @@ class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 
         val conversation = JSONArray()
         task.debugConversation.forEach { turn ->
             conversation.put(JSONObject().put("feedback", turn.feedback).put("answer", turn.answer)
-                .put("status", turn.status).put("createdAt", turn.createdAt))
+                .put("status", turn.status).put("createdAt", turn.createdAt).put("codeLabel", turn.codeLabel).put("code", turn.code))
         }
         json.put("debugConversation", conversation)
+        json.put("debugCode", task.debugCode).put("debugCodeLabel", task.debugCodeLabel).put("title", task.title)
         writableDatabase.insertWithOnConflict("tasks", null, ContentValues().apply {
             put("id", task.id); put("payload", json.toString()); put("updated", task.updated)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun list(): List<TaskRecord> {
+    fun list(): TaskListResult {
         val items = mutableListOf<TaskRecord>()
+        var unreadableCount = 0
         readableDatabase.query("tasks", arrayOf("id", "payload", "updated"), null, null, null, null, "updated DESC").use { c ->
             while (c.moveToNext()) {
                 try {
@@ -78,7 +87,7 @@ class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 
                             val t = turns.optJSONObject(i) ?: return@mapNotNull null
                             val status = t.optString("status", "succeeded")
                             DebugTurn(t.optString("feedback"), if (status == "running") "上次请求中断，请重新提交。" else t.optString("answer"),
-                                if (status == "running") "failed" else status, t.optLong("createdAt", updated))
+                                if (status == "running") "failed" else status, t.optLong("createdAt", updated), t.optString("codeLabel"), t.optString("code"))
                         }
                     } else {
                         // Older records stored only the recent model context, without timestamps.
@@ -90,12 +99,25 @@ class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 
                         if (turns.isEmpty() && json.optString("debugResult").isNotBlank())
                             listOf(DebugTurn(json.optString("feedback"), json.optString("debugResult"), "succeeded", 0L)) else turns
                     }
-                    items.add(TaskRecord(c.getString(0), input, stages, json.optString("feedback"), json.optString("debugResult"), json.optString("debugHistory", "[]"), json.optBoolean("rememberContext", true), updated, conversation))
-                } catch (_: Exception) { /* Skip corrupt rows without crashing the rest of the history. */ }
+                    items.add(TaskRecord(c.getString(0), input, stages, json.optString("feedback"), json.optString("debugResult"), json.optString("debugHistory", "[]"), json.optBoolean("rememberContext", true), updated, conversation, json.optString("debugCode"), json.optString("debugCodeLabel"), json.optString("title")))
+                } catch (_: Exception) { unreadableCount++ }
             }
         }
-        return items
+        return TaskListResult(items, unreadableCount)
     }
 
     fun delete(id: String) { writableDatabase.delete("tasks", "id = ?", arrayOf(id)) }
+    fun rename(id: String, title: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.query("tasks", arrayOf("payload"), "id = ?", arrayOf(id), null, null, null).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val payload = JSONObject(cursor.getString(0)).put("title", title).toString()
+                    db.update("tasks", ContentValues().apply { put("payload", payload); put("updated", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
 }

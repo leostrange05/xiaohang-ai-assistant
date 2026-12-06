@@ -59,6 +59,17 @@ class PairingTest {
     private fun failure(block: suspend () -> Unit): AccessFailure =
         assertThrows(AccessFailure::class.java) { runBlocking { block() } }
 
+    @Test fun incompletePairingAndPolicyResponsesExplainHowToRecover() {
+        enqueue(JSONObject().put("success", true))
+        val pairingError = failure { PairingClient().pair(qr().toString(), "手机", AccessConfig()) }
+        assertEquals("invalid_pairing_response", pairingError.code)
+        assertTrue(pairingError.message.orEmpty().contains("重新生成配对码"))
+        enqueue(JSONObject().put("success", true).put("device", device()))
+        val policyError = failure { AccessClient(config).devicePolicy() }
+        assertEquals("invalid_device_policy", policyError.code)
+        assertTrue(policyError.message.orEmpty().contains("检查电脑服务版本"))
+    }
+
     @Test fun qrRejectsPlainHttpWrongTypeExpiredAndEmbeddedCredentials() {
         assertEquals(config.computerFingerprint, PairingCode.parse(qr().toString()).fingerprint)
         for (invalid in listOf(qr().put("type", "unrelated"), qr().put("version", 2),
