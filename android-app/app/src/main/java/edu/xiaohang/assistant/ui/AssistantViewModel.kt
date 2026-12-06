@@ -12,6 +12,7 @@ import edu.xiaohang.assistant.data.TaskStore
 import edu.xiaohang.assistant.data.DebugTurn
 import edu.xiaohang.assistant.network.ExecutionResult
 import edu.xiaohang.assistant.python.LocalPythonRunner
+import edu.xiaohang.assistant.python.PythonLimits
 import edu.xiaohang.assistant.connections.AccessClientFactory
 import edu.xiaohang.assistant.connections.AccessAttribution
 import edu.xiaohang.assistant.connections.AccessFailure
@@ -42,6 +43,7 @@ private sealed interface StoreOperation {
 class AssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val store = TaskStore(application)
     private val settings = application.getSharedPreferences("service", 0)
+    private val pythonSettings = application.getSharedPreferences("python_execution", 0)
     private val saves = Channel<StoreOperation>(Channel.UNLIMITED)
     private val defaultUrl = if (BuildConfig.DEBUG) "http://10.0.2.2:8765" else ""
 
@@ -69,6 +71,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     var runnerLanguage by mutableStateOf("C")
     var runnerCode by mutableStateOf("")
     var runnerStdin by mutableStateOf("")
+    var pythonLimits by mutableStateOf(PythonLimits(
+        pythonSettings.getInt("timeout_seconds", 8).coerceIn(PythonLimits.TIME_RANGE),
+        pythonSettings.getInt("output_chars", 8192).coerceIn(PythonLimits.OUTPUT_RANGE)
+    ))
+        private set
     var runnerResult by mutableStateOf<ExecutionResult?>(null)
         private set
     var runnerError by mutableStateOf<String?>(null)
@@ -134,8 +141,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun client() = AccessClientFactory.create(getApplication(), serviceUrl, serviceToken)
     private suspend fun runCode(language: String, code: String, stdin: String): ExecutionResult =
-        if (language.equals("Python", ignoreCase = true)) LocalPythonRunner(getApplication()).execute(code, stdin)
+        if (language.equals("Python", ignoreCase = true)) LocalPythonRunner(getApplication()).execute(code, stdin, pythonLimits)
         else client().execute(language, code, stdin)
+    fun savePythonLimits(limits: PythonLimits) {
+        pythonLimits = limits
+        pythonSettings.edit().putInt("timeout_seconds", limits.timeoutSeconds).putInt("output_chars", limits.outputChars).apply()
+    }
     fun saveSettings(url: String, token: String) {
         serviceUrl = url.trim().trimEnd('/')
         serviceToken = token.trim()

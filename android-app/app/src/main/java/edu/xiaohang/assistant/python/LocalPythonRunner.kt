@@ -22,7 +22,7 @@ import kotlin.coroutines.resume
 
 /** Offline WASM CPython inside the WebView sandbox, with no native JavaScript bridge. */
 class LocalPythonRunner(private val context: Context) {
-    suspend fun execute(code: String, stdin: String): ExecutionResult = withContext(Dispatchers.Main) {
+    suspend fun execute(code: String, stdin: String, limits: PythonLimits = PythonLimits()): ExecutionResult = withContext(Dispatchers.Main) {
         if (code.length > 16000 || stdin.length > 8000) throw IOException("代码最多 16000 字，标准输入最多 8000 字。")
         if (Build.VERSION.SDK_INT < 26 || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROCESS) || !WebViewCompat.isMultiProcessEnabled()) {
             throw IOException("当前系统 WebView 不支持多进程隔离，无法在本机安全运行 Python。请升级系统和 WebView。")
@@ -66,12 +66,13 @@ class LocalPythonRunner(private val context: Context) {
                 }
             }
             webView.loadUrl("https://sandbox.invalid/python/index.html")
-            val response = withTimeoutOrNull(60_000) {
+            // Startup gets a separate 60-second budget; execution has its own deadline in the worker host.
+            val response = withTimeoutOrNull(60_000L + limits.timeoutSeconds * 1000L) {
                 while (!loaded) {
                     if (rendererGone) throw IOException("Python 沙箱进程异常退出，请重试。")
                     delay(100)
                 }
-                webView.evaluateJavascript("startPython(${JSONObject.quote(code)}, ${JSONObject.quote(stdin)})", null)
+                webView.evaluateJavascript("startPython(${JSONObject.quote(code)}, ${JSONObject.quote(stdin)}, ${limits.timeoutSeconds}, ${limits.outputChars})", null)
                 var result: String? = null
                 while (result == null) {
                     if (rendererGone) throw IOException("Python 沙箱进程异常退出，请检查设备内存后重试。")
@@ -88,10 +89,10 @@ class LocalPythonRunner(private val context: Context) {
             if (json.optString("status") == "error") throw IOException(json.optString("stderr").take(500))
             ExecutionResult(
                 status = json.optString("status"),
-                stdout = json.optString("stdout").take(8192),
-                stderr = json.optString("stderr").take(8192),
+                stdout = json.optString("stdout").takeCodePoints(limits.outputChars),
+                stderr = json.optString("stderr").takeCodePoints(limits.outputChars),
                 exitCode = if (json.isNull("exitCode")) null else json.optInt("exitCode"),
-                limits = "本机 WebView 沙箱 · 最长 8 秒 · 单路输出最多 8192 字 · 禁止网络"
+                limits = "本机 WebView 沙箱 · 最长 ${limits.timeoutSeconds} 秒 · 单路输出最多 ${limits.outputChars} 字符 · 禁止网络"
             )
         } finally {
             webView.stopLoading()
@@ -102,6 +103,9 @@ class LocalPythonRunner(private val context: Context) {
     private suspend fun evaluate(view: WebView, script: String): String? = suspendCancellableCoroutine { continuation ->
         view.evaluateJavascript(script) { if (continuation.isActive) continuation.resume(it) }
     }
+
+    private fun String.takeCodePoints(limit: Int): String =
+        if (codePointCount(0, length) <= limit) this else substring(0, offsetByCodePoints(0, limit))
 
     companion object {
         private val files = mapOf(

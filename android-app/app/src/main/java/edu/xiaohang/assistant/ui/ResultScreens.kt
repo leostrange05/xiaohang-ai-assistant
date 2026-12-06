@@ -137,6 +137,7 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, 
         } else Text("代码已折叠，点击“展开”查看。", color = Color(0xFFB4C6E6), style = MaterialTheme.typography.bodySmall)
     }
     SectionHeading("隔离编译与运行", if (input.language.equals("Python", ignoreCase = true)) "Python 在本机隔离环境运行" else "C 需服务端启动 Docker 并准备隔离镜像")
+    if (input.language.equals("Python", ignoreCase = true)) PythonLimitsSetting(model, !model.actionBusy)
     StudyField(value = model.executionStdin, onValueChange = { model.executionStdin = it; model.clearExecutionResult() }, label = "标准输入（选填）", placeholder = "为示例程序提供输入", lines = 2, enabled = !model.actionBusy)
     var compare by rememberSaveable { mutableStateOf(false) }
     var expected by rememberSaveable { mutableStateOf("") }

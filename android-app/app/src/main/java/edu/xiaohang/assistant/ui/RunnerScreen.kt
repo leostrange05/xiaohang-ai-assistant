@@ -69,6 +69,7 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit, onDebug: (St
             }, label = { Text(language) }, enabled = editable)
         }
     }
+    if (model.runnerLanguage.equals("Python", ignoreCase = true)) PythonLimitsSetting(model, editable)
     OutlinedTextField(
         value = model.runnerCode,
         onValueChange = { model.runnerCode = it; model.clearRunnerResult(); importMessage = "" },

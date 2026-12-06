@@ -7,6 +7,7 @@ importScripts("/python/pyodide.js");
       try {
         py.globals.set("_student_code", data.code);
         py.globals.set("_student_stdin", data.stdin);
+        py.globals.set("_output_limit", data.outputLimit);
         const result = py.runPython(`
 import io, json, sys, traceback
 
@@ -15,7 +16,7 @@ class _OutputLimit(Exception):
 
 class _LimitedOutput(io.StringIO):
     def write(self, text):
-        remaining = 8192 - self.tell()
+        remaining = _output_limit - self.tell()
         if len(text) > remaining:
             super().write(text[:max(0, remaining)])
             raise _OutputLimit()
