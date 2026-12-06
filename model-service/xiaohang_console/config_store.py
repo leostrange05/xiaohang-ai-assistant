@@ -88,7 +88,7 @@ class ConfigStore:
             config = Settings(_env_file=None, **data)
         except (ValidationError, ValueError, httpx.InvalidURL) as exc:
             raise ConsoleError(
-                "配置无效：请核对地址格式、输出/超时范围，4B 地址与型号需同时填写。"
+                "配置无效：请核对地址格式、输出/超时范围，微调模型地址与型号需同时填写。"
             ) from exc
         from httpx import URL, InvalidURL
 
@@ -108,7 +108,7 @@ class ConfigStore:
         if config.review_api_base_url and URL(config.review_api_base_url).path.rstrip("/").endswith(
             ("/models", "/chat/completions")
         ):
-            raise ConsoleError("4B 请填写基础地址，不包含具体接口路径。")
+            raise ConsoleError("微调模型请填写基础地址，不包含具体接口路径。")
         self.root.mkdir(parents=True, exist_ok=True)
         fd, temp = tempfile.mkstemp(prefix=".env-write-", dir=self.root)
         os.close(fd)

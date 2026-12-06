@@ -168,9 +168,20 @@ def create_console(runtime: Runtime, token: str, *, port=18765, instance="", tes
         if target not in {"cloud", "review"}:
             raise ConsoleError("模型来源无效。")
         return runtime.start_job(
-            "测试 " + ("4B 审查" if target == "review" else "DeepSeek"),
+            "测试 " + ("微调模型审查" if target == "review" else "DeepSeek"),
             lambda: runtime.model_test(target),
         )
+
+    @app.post("/api/local-review/{action}")
+    async def local_review(action: str):
+        operations = {"start": runtime.local_reviewer.start, "stop": runtime.local_reviewer.stop}
+        if action not in operations:
+            raise ConsoleError("本机模型操作无效。")
+        if action == "stop" and runtime.alive():
+            state = await runtime.call("/_local/state", control=True, timeout=2)
+            if state.get("in_flight", 0):
+                raise ConsoleError("当前有模型请求正在处理，请完成后再停止 4B。", 409)
+        return runtime.start_job("启动本机微调模型" if action == "start" else "停止本机微调模型", operations[action])
 
     @app.post("/api/workflow")
     async def workflow(body: dict):

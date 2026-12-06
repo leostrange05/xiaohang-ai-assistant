@@ -51,15 +51,15 @@ class Settings(BaseSettings):
             if url.path.rstrip("/").endswith("/chat/completions"):
                 raise ValueError("XH_API_BASE_URL 应为基础地址，不包含 /chat/completions")
         if bool(self.review_api_base_url.strip()) != bool(self.review_model_name.strip()):
-            raise ValueError("4B 审查模型的基础地址与模型名必须同时填写或同时留空")
+            raise ValueError("微调模型的基础地址与模型名必须同时填写或同时留空")
         if self.review_api_base_url:
             review = httpx.URL(self.review_api_base_url)
             if review.scheme not in {"http", "https"} or not review.host:
-                raise ValueError("4B 审查模型基础地址无效")
+                raise ValueError("微调模型基础地址无效")
             if review.userinfo or review.query or review.fragment:
-                raise ValueError("4B 审查模型地址不能包含凭据、参数或片段")
+                raise ValueError("微调模型地址不能包含凭据、参数或片段")
             if review.scheme == "http" and review.host not in {"127.0.0.1", "localhost", "::1"}:
-                raise ValueError("4B 模型的明文 HTTP 地址仅限电脑本机")
+                raise ValueError("微调模型的明文 HTTP 地址仅限电脑本机")
             if review.path.rstrip("/").endswith("/chat/completions"):
-                raise ValueError("4B 审查模型应填写基础地址，不包含 /chat/completions")
+                raise ValueError("微调模型应填写基础地址，不包含 /chat/completions")
         return self

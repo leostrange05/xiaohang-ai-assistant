@@ -10,7 +10,7 @@ let state = null, config = null, busy = false, page = 'overview', handledJob = '
 let pairing = null, qrImageUrl = '', networkLoaded = false;
 const titles = {overview:'服务概览',models:'模型配置',devices:'手机管理',records:'调用记录'};
 const roles = {analyst:'需求分析',generator:'代码生成',reviewer:'代码审查',reviser:'代码修改',debugger:'调试反馈',execute:'代码运行'};
-const profiles = {cloud:'普通 DeepSeek',hybrid:'DeepSeek + 4B 审查',managed:'基础模式',legacy:'兼容接口',sandbox:'隔离运行'};
+const profiles = {cloud:'普通 DeepSeek',hybrid:'DeepSeek + 微调模型审查',managed:'基础模式',legacy:'兼容接口',sandbox:'隔离运行'};
 const boolFields = ['json_mode','review_json_mode','trust_env','runner_enabled'];
 const numFields = ['request_timeout_seconds','max_output_tokens','max_requests','max_concurrent_requests'];
 const strFields = ['api_base_url','model_name','review_api_base_url','review_model_name','thinking_mode'];
@@ -60,6 +60,8 @@ function controls() {
   document.querySelectorAll('#pair-profile [value="hybrid"], #grants [value="hybrid"]').forEach(el => el.disabled = !hybridReady());
   document.querySelector('[data-test="review"]').disabled ||= !config?.review_model_name || !config?.review_api_base_url;
   $('flow-profile').querySelector('[value="hybrid"]').disabled = !config?.review_model_name || !config?.review_api_base_url;
+  document.querySelector('[data-local-review="start"]').disabled = working || !!state?.local_reviewer?.ready;
+  document.querySelector('[data-local-review="stop"]').disabled = working || !state?.local_reviewer?.running || !!state?.api?.in_flight;
 }
 async function loadNetworks() {
   const result = await api('pairing/options');
@@ -96,7 +98,7 @@ function renderGrants(devices) {
     if (!row) {
       row = body.insertRow(); row.dataset.id = device.id;
       // Static markup only. Device names and server values are assigned as text/value.
-      row.innerHTML = '<td><input class="grant-name" maxlength="60" aria-label="手机名称"><small class="grant-last"></small><small class="grant-state"></small></td><td><select class="grant-profile" aria-label="分配模型方案"><option value="cloud">普通 DeepSeek</option><option value="hybrid">DeepSeek + 微调 4B 审查</option></select><small class="grant-dirty"></small></td><td><input class="grant-quota" type="number" min="1" max="100000" aria-label="调用额度"><small class="grant-used"></small></td><td><div class="grant-actions"><button class="grant-save">保存</button><button class="grant-reset">重置已用</button><button class="grant-toggle"></button><button class="grant-revoke">解除绑定</button></div></td>';
+      row.innerHTML = '<td><input class="grant-name" maxlength="60" aria-label="手机名称"><small class="grant-last"></small><small class="grant-state"></small></td><td><select class="grant-profile" aria-label="分配模型方案"><option value="cloud">普通 DeepSeek</option><option value="hybrid">DeepSeek + 微调模型审查</option></select><small class="grant-dirty"></small></td><td><input class="grant-quota" type="number" min="1" max="100000" aria-label="调用额度"><small class="grant-used"></small></td><td><div class="grant-actions"><button class="grant-save">保存</button><button class="grant-reset">重置已用</button><button class="grant-toggle"></button><button class="grant-revoke">解除绑定</button></div></td>';
       row.querySelectorAll('input,select').forEach(el => el.addEventListener('input', () => {
         row.dataset.dirty = 'true'; row.querySelector('.grant-dirty').textContent = '修改后点保存';
       }));
@@ -117,7 +119,7 @@ function renderGrants(devices) {
       row.querySelector('.grant-name').value = device.name;
       row.querySelector('.grant-profile').value = device.profile;
       row.querySelector('.grant-quota').value = device.quota;
-      row.querySelector('.grant-dirty').textContent = device.profile === 'hybrid' && !hybridReady() ? '4B 尚未配置完成，当前方案暂不可用' : '';
+      row.querySelector('.grant-dirty').textContent = device.profile === 'hybrid' && !hybridReady() ? '微调模型尚未配置完成，当前方案暂不可用' : '';
     }
     row.dataset.enabled = String(!!device.enabled);
     row.querySelector('.grant-last').textContent = '最近访问：' + new Date(device.last_seen * 1000).toLocaleString('zh-CN', {hour12:false});
@@ -193,6 +195,8 @@ function showResult(result) {
 function render(data) {
   if (closed) return;
   state = data;
+  $('local-review-controls').hidden = !data.local_reviewer?.installed;
+  $('local-review-state').textContent = data.local_reviewer?.ready ? '本机微调模型 运行中' : data.local_reviewer?.running ? '本机微调模型 启动中 / 异常' : '本机微调模型 未启动';
   $('api-state').textContent = data.ready ? 'API 服务运行中' : data.running ? '服务启动中 / 暂无响应' : 'API 服务已停止';
   $('api-address').textContent = data.url;
   $('restart-hint').hidden = !data.needs_restart;
@@ -243,6 +247,7 @@ async function copy(text) {
 document.querySelectorAll('[data-page]').forEach(el => el.addEventListener('click', () => choosePage(el.dataset.page)));
 document.querySelectorAll('[data-service]').forEach(el => el.addEventListener('click', () => perform(() => api('service/' + el.dataset.service, 'POST'))));
 document.querySelectorAll('[data-test]').forEach(el => el.addEventListener('click', () => perform(() => api('test/' + el.dataset.test, 'POST'))));
+document.querySelectorAll('[data-local-review]').forEach(el => el.addEventListener('click', () => perform(() => api('local-review/' + el.dataset.localReview, 'POST'))));
 document.querySelectorAll('[data-docker]').forEach(el => el.addEventListener('click', () => perform(() => api('docker/' + el.dataset.docker, 'POST'))));
 document.querySelectorAll('[data-device]').forEach(el => el.addEventListener('click', () => perform(() => api('devices/' + el.dataset.device, 'POST', {serial:$('device-select').value}))));
 $('device-select').addEventListener('change', controls);
@@ -318,7 +323,7 @@ $('recording').addEventListener('change', () => {
   if (state) render(state);
 });
 $('exit').addEventListener('click', () => {
-  if (!confirm('退出控制台，同时停止由它启动的 API 服务？')) return;
+  if (!confirm('退出控制台，同时停止由它启动的 API 和本机微调模型服务？')) return;
   perform(async () => { const result = await api('exit','POST'); closed = true; $('api-state').textContent = '控制台已关闭'; sessionStorage.removeItem('xh-console-session'); return result; });
 });
 (async () => {

@@ -179,7 +179,7 @@ async def agent_result(
     # Refuse the whole hybrid run before analyst starts, instead of failing halfway or falling back.
     if body.profile == "hybrid" and review_provider is None:
         raise ServiceError(
-            "review_model_not_configured", "混合协作暂未开放：4B 审查模型尚未部署。", 503
+            "review_model_not_configured", "混合协作暂未开放：微调模型尚未部署。", 503
         )
     use_review = body.profile == "hybrid" and body.role == Role.REVIEWER
     result = await service._complete(

@@ -22,12 +22,12 @@
   <div class="service-toolbar"><div><strong id="api-state">正在连接控制台…</strong><p id="api-address" class="muted">http://127.0.0.1:8765</p></div><div class="actions"><button class="primary" data-service="start">启动服务</button><button data-service="restart">重启</button><button data-service="stop">停止</button></div></div>
   <div class="status-grid">
     <article><span>DeepSeek</span><strong id="cloud-status">未检查</strong><small id="cloud-model">—</small><button data-test="cloud">测试连接</button></article>
-    <article><span>4B 代码审查</span><strong id="review-status">待部署</strong><small id="review-model">尚未配置</small><button data-test="review">测试连接</button></article>
+    <article><span>微调模型审查</span><strong id="review-status">待部署</strong><small id="review-model">尚未配置</small><button data-test="review">测试连接</button></article>
     <article><span>本次服务调用</span><strong id="quota">—</strong><small id="in-flight">服务尚未启动</small><button id="startup-log">启动日志</button></article>
   </div>
   <article class="panel"><div class="section-heading"><h2>完整流程测试</h2><span class="muted">分析 → 生成 → 审查 → 修改</span></div>
     <p class="help">使用已保存且生效的配置发送真实请求，会消耗模型额度。成功返回后仍需核对代码。</p>
-    <div class="row"><label>接入方式<select id="flow-profile"><option value="cloud">云端协作 · DeepSeek</option><option value="hybrid">混合协作 · 4B 审查</option></select></label><label>语言<select id="flow-language"><option>Python</option><option>C</option></select></label></div>
+    <div class="row"><label>接入方式<select id="flow-profile"><option value="cloud">云端协作 · DeepSeek</option><option value="hybrid">混合协作 · 微调模型审查</option></select></label><label>语言<select id="flow-language"><option>Python</option><option>C</option></select></label></div>
     <label>编程需求<textarea id="flow-requirement" rows="3" maxlength="8000">编写函数，返回整数列表的最大值。支持全负数，空列表需要明确处理。</textarea></label>
     <div class="actions"><button id="run-workflow" class="primary">运行四阶段测试</button><span class="help">不会自动执行生成的代码</span></div>
   </article>
@@ -40,7 +40,8 @@
     <label>API Key <span id="api-key-status" class="muted"></span><input id="api_key" type="password" autocomplete="new-password" placeholder="输入新密钥；留空保留已保存的密钥"><span class="checkline"><input id="clear_api_key" type="checkbox">清除已保存密钥</span></label>
     <div class="row"><label class="grow">模型 ID<input id="model_name" list="cloud-model-list" placeholder="从列表选择，或手动填写"><datalist id="cloud-model-list"></datalist></label><button type="button" data-models="cloud">获取模型列表</button></div>
   </article>
-  <article class="panel"><h2>微调 4B · 仅代码审查</h2><p class="help">训练与部署完成后填写。留空时混合协作保持关闭，不会自动下载或启动模型。</p>
+  <article class="panel"><h2>微调模型 · 仅代码审查</h2><p class="help">训练与部署完成后填写。留空时混合协作保持关闭，不会自动下载或启动模型。</p>
+    <div id="local-review-controls" hidden><div class="actions"><button type="button" data-local-review="start">启动本机微调模型</button><button type="button" data-local-review="stop">停止本机微调模型</button><strong id="local-review-state">未启动</strong></div><p class="help">使用已安装的微调模型。退出控制台时自动停止；仅重启 API 不会停止模型。</p></div>
     <label>推理服务基础地址<input id="review_api_base_url" placeholder="http://127.0.0.1:推理端口/v1"></label>
     <label>推理服务密钥 <span id="review-key-status" class="muted"></span><input id="review_api_key" type="password" autocomplete="new-password" placeholder="可选；留空保留已保存的密钥"><span class="checkline"><input id="clear_review_api_key" type="checkbox">清除已保存密钥</span></label>
     <div class="row"><label class="grow">模型 ID<input id="review_model_name" list="review-model-list" placeholder="与推理服务公布的型号一致"><datalist id="review-model-list"></datalist></label><button type="button" data-models="review">获取模型列表</button></div>
@@ -62,7 +63,7 @@
 <section data-view="devices" hidden>
   <article class="panel"><div class="section-heading"><div><h2>手机授权 <span id="grant-count" class="muted">0 台</span></h2><p class="help">手机与电脑连接同一热点，在 App 的基础模式中扫码绑定。</p></div><button id="download-apk">下载当前 APK</button></div>
     <div class="row"><label>电脑连接热点的地址<select id="pair-host"><option value="">正在检测网络…</option></select></label><button id="refresh-network">刷新地址</button></div>
-    <div class="row"><label>新手机默认方案<select id="pair-profile"><option value="cloud">普通 DeepSeek</option><option value="hybrid">DeepSeek + 微调 4B 审查</option></select></label><label>调用额度 / 次<input id="pair-quota" type="number" min="1" max="100000" value="100"></label></div>
+    <div class="row"><label>新手机默认方案<select id="pair-profile"><option value="cloud">普通 DeepSeek</option><option value="hybrid">DeepSeek + 微调模型审查</option></select></label><label>调用额度 / 次<input id="pair-quota" type="number" min="1" max="100000" value="100"></label></div>
     <div class="actions"><button id="generate-pair" class="primary">生成配对码</button><button id="allow-hotspot">允许热点访问</button></div>
     <p class="help">生成时自动启动加密 API。首次连接若被 Windows 防火墙拦截，点击“允许热点访问”并确认管理员提示。仅放行本地网络的 API 端口。</p>
     <p class="help">每个码限一台手机、5 分钟有效。改换热点后重新生成并扫描，同一电脑会保留已有授权与额度。基础模式的模型方案只能在这里修改。</p>

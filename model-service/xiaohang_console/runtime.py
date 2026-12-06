@@ -24,6 +24,7 @@ from xiaohang_service.devices import DeviceStore
 
 from .config_store import ConfigStore, ConsoleError
 from .tls import LocalIdentity
+from .local_reviewer import LocalReviewer
 
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
@@ -76,6 +77,13 @@ class Runtime:
         self._api_client = None
         self._address_cache = None
         self._address_checked = 0
+        self._local_reviewer = None
+
+    @property
+    def local_reviewer(self):
+        if self._local_reviewer is None:
+            self._local_reviewer = LocalReviewer(self.directory)
+        return self._local_reviewer
 
     @property
     def identity(self):
@@ -176,9 +184,9 @@ class Runtime:
 
     def check_profile(self, profile):
         if not isinstance(profile, str) or profile not in {"cloud", "hybrid"}:
-            raise ConsoleError("请选择普通 DeepSeek 或微调 4B 审查。")
+            raise ConsoleError("请选择普通 DeepSeek 或微调模型审查。")
         if profile == "hybrid" and not capabilities(self.store.load())["hybrid_configured"]:
-            raise ConsoleError("4B 审查尚未配置，请先在模型配置页填写接口和型号。")
+            raise ConsoleError("微调模型审查尚未配置，请先在模型配置页填写接口和型号。")
 
     async def new_pairing(self, body):
         if set(body) - {"host", "profile", "quota"}:
@@ -346,6 +354,7 @@ class Runtime:
             "checks": self.last_checks,
             "devices": self.devices,
             "docker": self.docker,
+            "local_reviewer": self.local_reviewer.state(),
             "apk_available": self.apk().is_file(),
             "network_access": self.network_access(),
             "phone_addresses": await asyncio.to_thread(self.phone_addresses)
@@ -784,3 +793,5 @@ class Runtime:
         await self.stop()
         if self._grants:
             self.grants.cancel_pairing()
+        if self._local_reviewer:
+            await self.local_reviewer.stop()
