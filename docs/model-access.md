@@ -1,113 +1,75 @@
-# 三种模型接入方式与本地集成
+# 基础 / 高级模式与电脑授权
 
-更新：2026-12-06。本地 `main` 已整合同学 `0da6d83` 与接入实现 `2352195`；本轮新增的模型列表选择改动尚未提交、推送。此文是当前接入说明，早期 v0.1 接口文档仅作兼容参考。
+更新：2026-12-06。本轮基于主分支 `9568b0f`，工作区修改由 Apsis 自行提交、推送。日常配置与接口详见 [API.md](../API.md)，控制台操作见 [电脑控制台](local-console.md)。
 
-## 手机端如何选择
+## 用户路径
 
-应用顶部新增“接入设置”，不需要导入 JSON 文件。原有任务、代码、运行、历史页面继续使用。
+手机“接入设置”和“我的”共用一个入口，仅显示基础 / 高级两种模式。
 
-| 名称 | 请求路径 | 手机填写什么 | 各阶段模型 |
-| --- | --- | --- | --- |
-| 自主接入 | 手机 → 用户的模型 API | 接口基础地址、模型 ID、API Key | 用户填写的模型完成四阶段及调试 |
-| 云端协作 | 手机 → 电脑 C 服务 → DeepSeek 官方 | 电脑服务基础地址、服务访问令牌 | 电脑配置的 DeepSeek |
-| 混合协作 | 手机 → 电脑 C 服务 → DeepSeek / 微调 4B | 同上；先“检查电脑配置” | 只有 `reviewer` 用 4B；分析、生成、修改、调试仍用电脑 DeepSeek |
+- 基础模式：扫描电脑一次性二维码，自动保存地址、电脑证书指纹和独立凭据。模型方案由电脑按手机分配，手机只读显示；不把共享令牌或供应商密钥放进 APK。
+- 高级模式：用户填写 OpenAI 兼容基础地址 / API Key，可获取模型列表后下拉选择或手填型号。模型请求从手机直接发出，不经过电脑。高级模式需要执行代码时仍可绑定电脑。
+- 电脑可分配 `cloud`（全部 DeepSeek）或 `hybrid`（仅 reviewer 用 4B，其他阶段和 debugger 继续 DeepSeek）。4B 未配置时不能新分配；运行失败不自动换模型。
 
-自主接入的 DeepSeek 基础地址填 `https://api.deepseek.com`，也支持带 `/v1` 的基础地址；模型 ID 按账号当前可用型号填写，不把网页上的产品名称当作 API ID。API Key 是供应商密钥。“电脑服务访问令牌”是 C 自行设置的另一个值，二者不能混用。
+DeepSeek 官方基础地址 `https://api.deepseek.com`；支持 `/v1` 前缀。非官方兼容站点只使用通用 Chat Completions 参数；JSON 参数需确认支持。官方接口自动关闭思考并请求 JSON。不同中转站仍需实际账号测试。
 
-自主接入现支持 **获取模型列表 → 下拉选择**，模型框同时保留手动填写。填写地址和 API Key 后即可获取列表，不必先填写模型 ID；请求直接发往供应商的 `/models`。修改地址或密钥会清空旧列表，刷新不会覆盖原来的模型 ID。列表不支持、为空或请求失败时可继续手填；获取列表不触发生成，最终可用性由“测试调用”确认。详细操作见 [API.md](../API.md#自主接入)。
+## 代码边界
 
-自主接入也支持 OpenAI 兼容的中转地址，保留 `/v1` 等路径前缀，自动拼接 `/chat/completions`。不要填写完整的聊天接口路径。普通兼容站点默认不发送 DeepSeek 专有参数；确实支持 `response_format` 时才勾选 JSON 输出。这里只支持非流式 Chat Completions，不支持 Responses、Anthropic 等其他协议；具体中转站仍需单独验证。
+- Android `connections/` 实现模式、模型列表、二维码扫描 / 粘贴、证书校验、加密存储、策略检查与来源标记。扫描使用 JourneyApps ZXing，最低 API 24；相机非必需，保留粘贴入口。
+- `AssistantApp` 只新增可选设置页面与入口回调，原设置页仍保留作旧入口兼容。原任务、四阶段调度、历史数据库和运行器逻辑继续复用，不重写同学模块。
+- `AccessClientFactory` 为任务建立配置快照，基础模式首次请求加载设备策略；同一流程缓存版本。前序结果中的 `_xh_meta` 也参与版本检查，防止失败重试 / 历史恢复时混用方案。
+- `xiaohang_service/devices.py` 通过 SQLite 原子事务管理一次性配对码和独立设备授权。原始凭据不落库；设备方案 / 额度 / 停用直接生效。
+- API `authorize` 识别维护令牌和设备令牌；配对与设备请求必须 HTTPS。手机凭据不能调用旧 generate/debug 或管理端点。
+- 服务端强制将请求 profile 设为该设备分配的值，检查 policy_version，原子预占额度，再交给已有角色接口。审查才可能使用 4B。
+- 控制台 `runtime.py` 管理子进程、二维码、证书、设备管理和本地网络放行操作；`tls.py` 保存稳定的本机证书身份。既有启动 / 停止 / 取消、模型配置、ADB、Docker 功能保留。
 
-DeepSeek 官方直连会发送 `thinking.type=disabled`、`response_format.type=json_object`，仅接收最终 `content`。截断、空答案、格式不合规均报错，不自动重试。参考 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)、[思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)、[JSON 输出](https://api-docs.deepseek.com/guides/json_mode/)。
+没有改动同学的 `model-service/app.py`、`sandbox.py`、`runner/`、原测试、Android `workflow/` 与 `data/`。阶段结果仍由原校验器检查，`_xh_meta` 由历史模块原样保存。
 
-“检查电脑配置”只检查配置是否存在，不证明模型可用；“测试调用”会真的调用一次当前模型并可能消耗额度。混合协作未配置 4B 时暂不可选；若服务运行中失效，会停止并报错，不会悄悄改用 DeepSeek 审查。
+## 配对与策略约定
 
-配置通过 Android Keystore + AES-GCM 加密保存到不参与备份的私有目录，密钥不写入任务记录。每次任务使用一份配置快照；运行中不能通过新设置切换模式。“本任务来源”显示每阶段的模式和模型，旧历史记录没有来源时明确提示。模型名优先使用上游响应中的 ID，缺失时记录请求配置的 ID，不表示已独立验证模型身份。
+二维码包含 type/version、HTTPS base_url、certificate_sha256、随机 code、expires_at。默认有效期 5 分钟、一次使用；生成新码或关闭窗口会作废旧码。再次扫描同一证书身份的电脑时可带现有设备凭据，更新地址和令牌但保留授权与额度。
 
-自主接入的模型调用不需要电脑；**编译运行代码仍需电脑的隔离执行服务**。API 请求只产生模型回答，不等于代码已运行或通过测试。
+App 每次电脑连接都核对精确证书指纹与有效期，重定向拒绝；此校验只作用于扫码电脑，用户 API 仍使用系统证书验证。自定义信任管理器经过错误证书 / 过期证书 / 真实 HTTPS 测试，针对性抑制通用 lint 提示，不是忽略证书校验。
 
-## 电脑端使用新版 C 入口
+基础模式请求 `profile=managed`、`policy_version`；响应返回实际 `profile=cloud/hybrid`、`device_id/policy_version` 与来源。管理员变更方案后旧任务返回 409，需要从新任务重跑四阶段。高级模式无需调用设备策略接口即可生成。
 
-三模式使用 `python -m xiaohang_service`。同学原来的 `app.py`、Docker 执行器和原测试均保留；`python app.py` 是旧独立入口，没有三模式能力声明与来源字段，不能作为本版手机协作模式的服务。两个入口不能同时占用一个端口。
+手机额度跨服务重启保存，模型请求和代码执行各计 1 次；进入处理后的失败也计入，无自动重试。模型调用还受原有进程总额度与并发限制。额度不替代供应商账单控制。
 
-在仓库 `model-service` 目录的 **Windows PowerShell** 中执行；已有虚拟环境、依赖时跳过对应步骤：
+## 同学完成 4B 微调后
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-if (!(Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example' -Destination '.env' }
-```
+训练方案见 [微调交接](code-review-finetuning-handoff.md)。模型权重部署在电脑 / 推理服务器，不塞入 APK。
 
-在本机编辑 `.env`，设定以下字段。尖括号内容必须替换；真实密钥不发聊天、不提交 Git。默认示例保持 mock 和空密钥，不会自动产生真实调用。
+1. 部署支持 Chat Completions 的推理接口，再在控制台填 4B 基础地址、型号和可选密钥。
+2. 模型应返回 `{"issues":[]}` 或含 location/evidence/reason/suggestion 字符串的意见数组。
+3. 实测 C/Python 正确性、误报、输出格式和耗时；模型或训练数据不合适必须明确报告和调整，不能强行接入。
+4. 保存配置、重启、测试审查调用后，在“手机管理”给目标手机分配 4B 方案。其余阶段继续用电脑 DeepSeek。
 
-```dotenv
-XH_PROVIDER=openai_compatible
-XH_API_BASE_URL=https://api.deepseek.com
-XH_MODEL_NAME=<账号可用的模型ID>
-XH_API_KEY=<DeepSeek官方密钥>
-XH_SERVICE_TOKEN=<自行生成的电脑服务访问令牌>
-XH_THINKING_MODE=disabled
-XH_JSON_MODE=true
-XH_MAX_OUTPUT_TOKENS=2048
-XH_REQUEST_TIMEOUT_SECONDS=60
-XH_MAX_REQUESTS=100
-XH_MAX_CONCURRENT_REQUESTS=2
-XH_TRUST_ENV=false
+## 自动验证
 
-XH_REVIEW_API_BASE_URL=
-XH_REVIEW_MODEL_NAME=
-XH_REVIEW_API_KEY=
-XH_REVIEW_JSON_MODE=false
-XH_RUNNER_ENABLED=false
-```
-
-`XH_API_BASE_URL` 是基础地址，区别于旧入口的完整地址 `XH_MODEL_URL`；新版读取 `XH_API_KEY`，不读取旧名 `XH_MODEL_API_KEY`。环境变量优先于 `.env`，不要让旧终端变量覆盖刚编辑的设置。修改配置后重启服务。
+在 `model-service` 的 Windows PowerShell：
 
 ```powershell
-.\.venv\Scripts\python.exe -m xiaohang_service --port 8765
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check xiaohang_service xiaohang_console tests/test_device_pairing.py tests/serve_pairing_fixture.py
 ```
 
-显式使用 8765 与安卓现有默认值一致；不带参数时 C 模块仍默认 8000。`/health` 只证明进程可达；`/v1/capabilities` 需要服务令牌，返回配置状态。`/docs` 提供接口定义。云端/混合协作只接受电脑配置的 DeepSeek 官方地址，手机不能覆盖上游地址、密钥或模型 ID。
+在 `android-app`，准备 JDK 17、Android SDK 与现有 Gradle 环境：
 
-默认不继承系统代理，避免机器中遗留的代理变量影响服务。确需代理时单独为服务终端正确设置代理和 `NO_PROXY=localhost,127.0.0.1,::1`，再启用 `XH_TRUST_ENV=true`。4B 在本机部署时不要把其请求送到外部代理。
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+```
 
-模拟器调试版填写 `http://10.0.2.2:8765`。USB 真机调试可在电脑运行 `adb reverse tcp:8765 tcp:8765`，手机填 `http://127.0.0.1:8765`。跨网络使用可达的 HTTPS 地址；仅处于同一 Wi-Fi 或安装 Tailscale 不会绕过应用的 HTTPS 要求。调试版仅允许 `127.0.0.1`、`localhost`、`10.0.2.2` 的 HTTP，发布版只允许 HTTPS。
+默认跳过 2 项需 Python 服务的跨端测试。运行它们时，在两个 **model-service PowerShell 终端** 分别启动：
 
-## 同学训练完 4B 后
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+.\.venv\Scripts\python.exe tests\serve_access_fixture.py
+```
 
-当前审查参数保持空白，没有启动模型下载、训练或推理。训练交接继续参考 [微调交接文档](code-review-finetuning-handoff.md)。模型权重部署在电脑或服务器上，不塞入 APK。
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+.\.venv\Scripts\python.exe tests\serve_pairing_fixture.py --metadata .console\pairing-fixture.json
+```
 
-1. 先部署兼容 Chat Completions 的推理服务，再填写 `XH_REVIEW_API_BASE_URL`、`XH_REVIEW_MODEL_NAME`，有鉴权再填写 `XH_REVIEW_API_KEY`。地址与模型 ID 必须同时填写。电脑本机可用 `http://127.0.0.1:<端口>/v1`，远程使用 HTTPS。
-2. 确认返回严格的审查对象：`{"issues":[{"location":"位置","evidence":"依据","reason":"原因","suggestion":"建议"}]}`；无问题时 `issues` 是空数组。只支持对应能力时启用 `XH_REVIEW_JSON_MODE`。
-3. 用真实 C/Python 样例检查正确性、误报、输出完整度和耗时，不能以接口返回 200 代替模型质量验收。如果微调模型、训练数据或输出协议不适合，应明确报告并调整，不能强行接入。
-4. 手机重新“检查电脑配置”，再选混合协作；按阶段核对来源。4B 只承接 `reviewer`，不承担另外三个阶段或 `debugger`。
+在 Gradle 终端设置 `XH_CONTRACT_URL` 为第一个脚本打印的 HTTP 地址，`XH_PAIRING_FIXTURE` 为第二个脚本元数据文件的**绝对路径**，再运行 `:app:testDebugUnitTest --rerun-tasks`。测试使用本机临时 HTTPS 身份、固定模型替身，包含真实 QR 解码、配对、完整四阶段、管理员换方案后旧任务拒绝、新任务采用新策略；不会连接真实模型。使用完在两个 fixture 终端 Ctrl+C 关闭。
 
-## 与已有代码怎样拼接
-
-`connections/` 是新增的 Android 接入层，通过现有 `ModelServiceClient` 接口接到同学的 `RealWorkflow`。复用其阶段结果、失败中断、历史 SQLite、代码展示与执行页面。`MainActivity` 加设置入口，`AssistantViewModel` 只替换客户端创建处、去掉自主接入不需要的电脑地址前置检查并记录调试来源。
-
-服务新增 `agent_access.py` 桥接层，复用同学 `app.py` 的角色字段、结果校验和 `sandbox.py` 的隔离执行。原文件保留；旧 C 的 `/v1/generate`、`/v1/debug` 和 Android v0.1 客户端保留为兼容代码，不再用于当前四阶段主流程。
-
-| 接口 | 用途与约定 |
-| --- | --- |
-| `GET /v1/capabilities` | `protocol=xiaohang-access-v1`，报告 `cloud_configured`、`hybrid_configured`、模型名及 `runner_enabled`，不返回密钥 |
-| `POST /v1/agent` | 请求 `role`、`language`、`instruction`、JSON 字符串 `context`、`profile=cloud/hybrid`、可选 `max_tokens` |
-| 协作响应 | 统一 `success/request_id/role/source/model/content/finish_reason/usage/code_executed/profile/provider`；`content` 为已有阶段 JSON；`code_executed=false` |
-| 来源入库 | 接入层把 `_xh_meta` 加入阶段原始 JSON，已有 `TaskStore` 原样保存，不改数据库结构 |
-| `POST /v1/execute` | 沿用现有语言、代码、stdin 请求和执行结果；另需 `XH_RUNNER_ENABLED=true`、服务令牌及 Docker 镜像 |
-
-4B 与 DeepSeek 共用电脑服务的请求总数、并发和超时限制。额度统计是每个服务进程级别，重启会重置；不替代供应商预算。默认不自动重试，用户重试才会产生新调用。电脑服务不保存任务历史，历史仍在手机。
-
-需要运行代码时，按 [原执行器说明](../model-service/README.md#隔离执行) 准备 Docker 和镜像，再开启 `XH_RUNNER_ENABLED`。`/v1/execute` 复用原有隔离约束；三个模式都只在用户主动点击运行时执行。
-
-## 本地验证及未验收项
-
-此前三模式集成验证：后端 **80 项通过、2 项跳过**（实际 Docker 集成），服务及新增测试 Ruff 通过。安卓 **34 项通过**，含 1 项通过本机 HTTP 调用实际 Python 服务的跨语言测试；模型供应商使用固定测试替身，未产生真实 API 请求。Debug APK 构建成功；`lintDebug` 为 0 错误、5 个原有发布/依赖相关警告；Release Manifest 已检查为禁止明文传输。
-
-本次模型列表增量验证：新增 8 项测试，安卓共 **41 项通过、1 项跳过**（未启动 Python fixture 的跨语言测试）。覆盖 GET 路径与密钥、无需预选模型、保留手填型号、不兼容和空列表、无效条目、错误脱敏及拒绝重定向。Debug APK 已重新构建并核对包含新功能，静态检查仍为 0 错误、5 警告；本次没有重新运行未修改的后端，也未执行真实账号查询或真机交互测试。
-
-验证覆盖三种路由、4B 仅审查、前序上下文传递、失败中断、无隐式回退、密钥只发对应端点、来源字段、错误/截断/超时、重定向拒绝与加密数据篡改检测。尚未验证真实 DeepSeek 账户调用、任一真实中转站、微调模型、真机界面/Keystore/历史重启，以及真实 Docker 执行。当前没有已连接安卓设备，Docker 引擎未完成可用性验证。
-
-常规测试：在 `model-service` 运行 `.\.venv\Scripts\python.exe -m pytest -q`；在 `android-app` 运行 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`。后者默认跳过需显式启动 fixture 的跨语言测试。执行它时，在服务目录设置 `$env:PYTHONPATH=(Get-Location).Path`，运行 `.\.venv\Scripts\python.exe tests\serve_access_fixture.py`，把输出的回环 URL 设置到运行 Gradle 的终端 `$env:XH_CONTRACT_URL`，再执行测试。fixture 不连接模型，用完按 Ctrl+C 停止。
-
-不要提交 `.env`、实验日志、个人部署参数、模型权重或 APK。上述本地文件仍保留，已加入相应忽略规则；最终提交与推送由 Apsis 自行完成。
+已进行浏览器管理操作检查、服务与安卓自动验证、APK 构建及 lint。真机相机 / 热点、系统管理员放行、真实模型 / 中转站与 Docker 真执行仍需实际环境验收。不要提交 `.env`、`.console/`、模型或 APK。

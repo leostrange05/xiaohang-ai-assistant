@@ -33,10 +33,12 @@ class AccessStore(context: Context) {
         try {
             val json = JSONObject(String(cipher.decrypt(file.readFully()), Charsets.UTF_8))
             return AccessConfig(
-                mode = AccessMode.entries.first { it.wire == json.getString("mode") },
+                mode = if (json.getString("mode") == "custom") AccessMode.CUSTOM else AccessMode.BASIC,
                 apiBaseUrl = json.getString("api_base"), apiModel = json.getString("api_model"),
                 apiKey = json.getString("api_key"), compatibleJsonMode = json.getBoolean("json_mode"),
                 computerBaseUrl = json.getString("computer_base"), computerToken = json.getString("computer_token"),
+                computerFingerprint = json.optString("computer_fingerprint"),
+                deviceId = json.optString("device_id"), deviceName = json.optString("device_name"),
             )
         } catch (_: Exception) { throw IOException("已保存配置无法解密，请在接入设置中重新填写并保存") }
     }
@@ -47,6 +49,8 @@ class AccessStore(context: Context) {
                 .put("api_model", config.apiModel).put("api_key", config.apiKey)
                 .put("json_mode", config.compatibleJsonMode).put("computer_base", config.computerBaseUrl)
                 .put("computer_token", config.computerToken)
+                .put("computer_fingerprint", config.computerFingerprint)
+                .put("device_id", config.deviceId).put("device_name", config.deviceName)
             val encrypted = cipher.encrypt(json.toString().toByteArray(Charsets.UTF_8))
             val stream = file.startWrite()
             try { stream.write(encrypted); file.finishWrite(stream) }

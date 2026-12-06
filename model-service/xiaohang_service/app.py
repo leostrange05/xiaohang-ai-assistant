@@ -1,6 +1,7 @@
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
@@ -16,11 +17,13 @@ from .agent_access import (
     AgentRequest,
     AgentResponse,
     ExecuteRequest,
+    PairRequest,
     agent_result,
     capabilities,
     course_service,
 )
 from .config import Settings
+from .devices import DeviceStore
 from .errors import ServiceError
 from .providers import MockProvider, OpenAICompatibleProvider, Provider
 from .schemas import DebugRequest, DebugResponse, ErrorResponse, GenerateRequest, GenerateResponse
@@ -34,8 +37,12 @@ def create_app(
     provider: Provider | None = None,
     review_provider: Provider | None = None,
     control_token: str = "",
+    device_db: Path | None = None,
 ) -> FastAPI:
     config = settings or Settings()
+    devices = DeviceStore(device_db) if device_db else None
+    if devices and not config.service_token.get_secret_value():
+        raise ValueError("Device pairing requires a separate operator token")
     activity = Activity(
         (
             config.api_key.get_secret_value(),
@@ -83,14 +90,26 @@ def create_app(
     bearer = HTTPBearer(auto_error=False)
 
     async def authorize(
+        request: Request,
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     ):
         expected = config.service_token.get_secret_value()
-        if expected and (
-            credentials is None
-            or not secrets.compare_digest(credentials.credentials.encode(), expected.encode())
-        ):
+        token = credentials.credentials if credentials else ""
+        request.state.device = None
+        request.state.device_token = ""
+        if expected and secrets.compare_digest(token.encode(), expected.encode()):
+            return
+        if devices:
+            if request.url.scheme != "https":
+                raise ServiceError("https_required", "手机授权需要加密连接，请重新扫码。", 403)
+            request.state.device = devices.authenticate(token)
+            request.state.device_token = token
+        elif expected:
             raise ServiceError("unauthorized", "缺少或错误的服务访问令牌。", 401)
+
+    async def authorize_operator(request: Request, _=Depends(authorize)):
+        if request.state.device:
+            raise ServiceError("device_endpoint_forbidden", "基础模式请使用四阶段协作接口。", 403)
 
     async def authorize_control(request: Request):
         supplied = request.headers.get("X-Local-Control", "")
@@ -180,7 +199,7 @@ def create_app(
         "/v1/generate",
         response_model=GenerateResponse,
         responses=error_docs,
-        dependencies=[Depends(authorize)],
+        dependencies=[Depends(authorize_operator)],
     )
     async def generate(body: GenerateRequest, request: Request):
         return await activity.track(
@@ -195,7 +214,7 @@ def create_app(
         "/v1/debug",
         response_model=DebugResponse,
         responses=error_docs,
-        dependencies=[Depends(authorize)],
+        dependencies=[Depends(authorize_operator)],
     )
     async def debug(body: DebugRequest, request: Request):
         return await activity.track(
@@ -207,23 +226,77 @@ def create_app(
         )
 
     @app.get("/v1/capabilities", dependencies=[Depends(authorize)])
-    async def access_capabilities():
-        return capabilities(config)
+    async def access_capabilities(request: Request):
+        result = capabilities(config)
+        if request.state.device:
+            device = request.state.device
+            result.update(
+                assigned_profile=device["profile"],
+                policy_version=device["revision"],
+                device_id=device["id"],
+            )
+        return result
+
+    @app.post("/v1/pair")
+    async def pair(body: PairRequest, request: Request):
+        if not devices:
+            raise ServiceError("pairing_unavailable", "请在电脑控制台开启扫码配对。", 503)
+        if request.url.scheme != "https":
+            raise ServiceError("https_required", "配对需要加密连接。", 403)
+        return {"success": True, **devices.pair(body.code, body.name, body.existing_token)}
+
+    @app.get("/v1/device", dependencies=[Depends(authorize)])
+    async def device_policy(request: Request):
+        if not request.state.device:
+            raise ServiceError("pairing_required", "请使用手机独立授权。", 403)
+        return {
+            "success": True,
+            "device": request.state.device,
+            "capabilities": capabilities(config),
+        }
 
     @app.post("/v1/agent", response_model=AgentResponse, dependencies=[Depends(authorize)])
     async def agent(body: AgentRequest, request: Request):
+        device = request.state.device
+        if device:
+            # The administrator's grant is authoritative, even if a client forges profile.
+            body = body.model_copy(update={"profile": device["profile"]})
+            if body.policy_version is None:
+                raise ServiceError("policy_required", "请刷新授权后重新开始任务。", 409)
+            if body.policy_version != device["revision"]:
+                raise ServiceError("policy_changed", "管理员已更换授权方案，请重新开始任务。", 409)
+        elif body.profile == "managed":
+            raise ServiceError("pairing_required", "基础模式需要先扫码绑定。", 403)
+
+        async def operation():
+            selected = body
+            if device:
+                caps = capabilities(config)
+                if not caps[f"{device['profile']}_configured"]:
+                    raise ServiceError(
+                        "model_not_configured", "管理员分配的模型尚未配置完成。", 503
+                    )
+                reserved = devices.reserve(request.state.device_token, body.policy_version)
+                selected = body.model_copy(update={"profile": reserved["profile"]})
+            result = await agent_result(
+                selected,
+                request.state.request_id,
+                config,
+                request.app.state.service,
+                request.app.state.review_provider,
+            )
+            if device:
+                result.device_id = device["id"]
+                result.policy_version = body.policy_version
+            return result
+
         return await activity.track(
             request.state.request_id,
             body.role,
             body.profile,
             body.language,
-            lambda: agent_result(
-                body,
-                request.state.request_id,
-                config,
-                request.app.state.service,
-                request.app.state.review_provider,
-            ),
+            operation,
+            device=device,
         )
 
     @app.post("/v1/execute", dependencies=[Depends(authorize)])
@@ -235,13 +308,22 @@ def create_app(
                 raise ServiceError(
                     "runner_disabled", "电脑隔离执行尚未启用；模型调用不受影响。", 503
                 )
+            if request.state.device:
+                devices.reserve(request.state.device_token, body.policy_version)
             try:
-                return await run_in_threadpool(course_service.run_code, body.model_dump())
+                return await run_in_threadpool(
+                    course_service.run_code, body.model_dump(exclude={"policy_version"})
+                )
             except course_service.ExecutionError as exc:
                 raise ServiceError("execution_failed", str(exc), exc.status) from exc
 
         return await activity.track(
-            request.state.request_id, "execute", "sandbox", body.language, operation
+            request.state.request_id,
+            "execute",
+            "sandbox",
+            body.language,
+            operation,
+            device=request.state.device,
         )
 
     return app

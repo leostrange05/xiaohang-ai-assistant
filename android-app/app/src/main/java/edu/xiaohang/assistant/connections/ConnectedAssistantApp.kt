@@ -1,11 +1,14 @@
 package edu.xiaohang.assistant.connections
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -16,12 +19,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import edu.xiaohang.assistant.BuildConfig
 import edu.xiaohang.assistant.network.ModelRequest
 import edu.xiaohang.assistant.ui.AssistantApp
 import edu.xiaohang.assistant.ui.AssistantViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -34,7 +40,7 @@ fun ConnectedAssistantApp(model: AssistantViewModel = viewModel()) {
     var config by remember { mutableStateOf(AccessConfig(computerBaseUrl = model.serviceUrl)) }
     var loaded by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var settingsOpen by remember { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by remember { mutableStateOf(false) }
     LaunchedEffect(store) {
         try { config = withContext(Dispatchers.IO) { store.load(model.serviceUrl) } }
@@ -56,12 +62,14 @@ fun ConnectedAssistantApp(model: AssistantViewModel = viewModel()) {
             }
         }
         Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
-            if (loaded) AssistantApp(model) else CircularProgressIndicator(Modifier.padding(24.dp))
+            if (loaded) AssistantApp(model,
+                connectionSettings = { ConnectionSummary(config, !model.busy && !model.actionBusy) { settingsOpen = true } },
+                onConnectionSettings = { if (!model.busy && !model.actionBusy) settingsOpen = true },
+            ) else CircularProgressIndicator(Modifier.padding(24.dp))
         }
     }
-    if (settingsOpen) AccessSettingsDialog(
-        initial = config.copy(computerBaseUrl = model.serviceUrl,
-            computerToken = model.serviceToken.ifEmpty { config.computerToken }),
+    if (settingsOpen && loaded) AccessSettingsDialog(
+        initial = config,
         store = store,
         onDismiss = { settingsOpen = false },
         onSaved = { saved ->
@@ -80,6 +88,21 @@ fun ConnectedAssistantApp(model: AssistantViewModel = viewModel()) {
         } }, confirmButton = { TextButton(onClick = { sourcesOpen = false }) { Text("关闭") } })
 }
 
+@Composable
+private fun ConnectionSummary(config: AccessConfig, enabled: Boolean, onOpen: () -> Unit) {
+    Text("使用模式与连接", style = MaterialTheme.typography.headlineSmall)
+    Text(config.mode.title, style = MaterialTheme.typography.titleMedium)
+    if (config.mode == AccessMode.CUSTOM) {
+        Text("模型请求由手机直接发送，使用你自己的 API。")
+        Text(config.apiModel.ifBlank { "尚未选择模型" })
+    } else {
+        Text(if (config.paired) "已绑定：${config.deviceName}" else "尚未绑定电脑，扫码即可连接。")
+        Text("模型方案与调用额度由电脑管理员分配，手机无需填写模型密钥。")
+    }
+    Text("编译运行代码需要已绑定的电脑开启隔离运行服务。", style = MaterialTheme.typography.bodySmall)
+    Button(onClick = onOpen, enabled = enabled) { Text("接入设置 / 扫码绑定") }
+}
+
 object AccessAttribution {
     fun describe(raw: String): String {
         val meta = runCatching { JSONObject(raw).getJSONObject("_xh_meta") }.getOrNull()
@@ -92,7 +115,7 @@ object AccessAttribution {
 @Composable
 private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDismiss: () -> Unit,
                                  onSaved: (AccessConfig) -> Unit) {
-    var mode by remember { mutableStateOf(initial.mode) }
+    var mode by rememberSaveable { mutableStateOf(if (initial.mode == AccessMode.CUSTOM) AccessMode.CUSTOM else AccessMode.BASIC) }
     var base by remember { mutableStateOf(initial.apiBaseUrl) }
     var model by remember { mutableStateOf(initial.apiModel) }
     var key by remember { mutableStateOf(initial.apiKey) }
@@ -102,14 +125,17 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
     var modelListFailed by remember(base, key) { mutableStateOf(false) }
     var loadingModels by remember { mutableStateOf(false) }
     var jsonMode by remember { mutableStateOf(initial.compatibleJsonMode) }
-    var computer by remember { mutableStateOf(initial.computerBaseUrl) }
-    var token by remember { mutableStateOf(initial.computerToken) }
-    var caps by remember { mutableStateOf<AccessCapabilities?>(null) }
+    var binding by remember { mutableStateOf(initial) }
+    var deviceName by rememberSaveable { mutableStateOf(initial.deviceName.ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}".take(60) }) }
+    var policy by remember { mutableStateOf<DevicePolicy?>(null) }
+    var pasteOpen by remember { mutableStateOf(false) }
+    var pairingText by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    fun snapshot() = AccessConfig(mode, base.trim(), model.trim(), key.trim(), jsonMode, computer.trim(), token.trim())
+    fun snapshot() = binding.copy(mode = mode, apiBaseUrl = base.trim(), apiModel = model.trim(),
+        apiKey = key.trim(), compatibleJsonMode = jsonMode)
     fun runAction(action: suspend () -> String) {
         if (working) return
         working = true; failed = false; status = "正在处理…"
@@ -139,18 +165,39 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
             } finally { loadingModels = false; working = false }
         }
     }
+    fun pair(text: String) {
+        val previous = snapshot()
+        runAction {
+            val saved = PairingClient().pair(text, deviceName, previous)
+            // A pairing code is one-use: persist credentials before dismissing the dialog.
+            withContext(Dispatchers.IO + NonCancellable) { store.save(saved) }
+            binding = saved; pairingText = ""
+            onSaved(saved)
+            "已绑定电脑。模型方案由电脑管理员分配。"
+        }
+    }
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let(::pair)
+    }
+    LaunchedEffect(binding.deviceId) {
+        if (binding.paired) {
+            try { policy = AccessClient(binding).devicePolicy() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failed = true; status = e.message ?: "暂时无法读取电脑授权" }
+        }
+    }
     Dialog(onDismissRequest = { if (!working) onDismiss() },
         properties = DialogProperties(dismissOnBackPress = !working, dismissOnClickOutside = !working)) {
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("模型接入", style = MaterialTheme.typography.titleLarge)
-                AccessMode.entries.forEach { option ->
-                    val enabled = !working && (option != AccessMode.HYBRID || caps?.hybridConfigured == true || mode == option)
+                Text("使用模式", style = MaterialTheme.typography.titleLarge)
+                listOf(AccessMode.BASIC, AccessMode.CUSTOM).forEach { option ->
+                    val enabled = !working
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RadioButton(selected = mode == option, onClick = { mode = option; status = "" }, enabled = enabled)
                         Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                            Text(option.title + if (option == AccessMode.HYBRID && caps?.hybridConfigured != true) " · 待检查电脑配置" else "")
+                            Text(option.title)
                             Text(option.description, style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -176,27 +223,40 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                     Text("支持 OpenAI 兼容 Chat Completions。DeepSeek 官方自动采用 JSON 输出并关闭思考模式。", style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
-                Text(if (mode == AccessMode.CUSTOM) "电脑运行服务（模型直连时可选）" else "电脑服务连接", style = MaterialTheme.typography.titleSmall)
-                ConnectionField("电脑服务基础地址", computer, { computer = it; caps = null }, !working, uri = true)
-                ConnectionField("电脑服务访问令牌", token, { token = it; caps = null }, !working, secret = true)
-                Text("此处填写 C 服务地址与访问令牌。DeepSeek 密钥和 4B 地址由电脑管理。", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(enabled = !working && computer.isNotBlank(), onClick = {
-                    val selected = snapshot()
-                    runAction {
-                        caps = AccessClient(selected).capabilities()
-                        when {
-                            caps?.hybridConfigured == true -> "电脑已配置 DeepSeek 和 4B；可选择混合协作。配置检查不代表模型效果已验证。"
-                            caps?.cloudConfigured == true -> "DeepSeek 已配置；4B 尚未部署，混合协作暂未开放。"
-                            else -> "电脑服务可达，但尚未配置 DeepSeek 模型或密钥。"
-                        }
+                Text(if (mode == AccessMode.CUSTOM) "绑定电脑（仅运行代码时需要）" else "电脑授权", style = MaterialTheme.typography.titleSmall)
+                if (binding.paired) {
+                    Text("已绑定：${binding.deviceName}")
+                    Text(binding.computerBaseUrl, style = MaterialTheme.typography.bodySmall)
+                    policy?.let {
+                        Text("管理员分配：${it.title}")
+                        Text("已用 ${it.used} / ${it.quota} 次" + if (it.configured) "" else " · 电脑模型尚未配置完成",
+                            style = MaterialTheme.typography.bodySmall)
                     }
-                }) { Text("检查电脑配置") }
+                } else Text(if (mode == AccessMode.BASIC) "连接同一热点后，扫描电脑控制台中的配对码。" else "模型 API 直接从手机调用，无需绑定电脑。", style = MaterialTheme.typography.bodySmall)
+                ConnectionField("这台手机的名称", deviceName, { deviceName = it.take(60) }, !working)
+                Button(enabled = !working && deviceName.isNotBlank(), onClick = {
+                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("扫描自己信任的电脑控制台中的配对码")
+                        .setBeepEnabled(false).setOrientationLocked(false))
+                }) { Text(if (binding.paired) "重新扫码绑定" else "扫码绑定电脑") }
+                TextButton(enabled = !working, onClick = { pasteOpen = !pasteOpen }) { Text("无法扫码？粘贴配对文本") }
+                if (pasteOpen) {
+                    OutlinedTextField(pairingText, { pairingText = it.take(8192) }, label = { Text("电脑控制台复制的配对文本") },
+                        modifier = Modifier.fillMaxWidth(), enabled = !working, maxLines = 3)
+                    OutlinedButton(enabled = !working && pairingText.isNotBlank(), onClick = { pair(pairingText) }) { Text("确认绑定") }
+                }
+                OutlinedButton(enabled = !working && binding.paired, onClick = {
+                    runAction {
+                        policy = AccessClient(binding).devicePolicy()
+                        "连接正常，授权已刷新。模型方案由电脑管理员决定。"
+                    }
+                }) { Text("刷新授权 / 检查连接") }
                 Text("测试调用会发送一条简短请求，可能消耗 API 额度。", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(enabled = !working && (mode != AccessMode.HYBRID || caps?.hybridConfigured == true), onClick = {
+                OutlinedButton(enabled = !working && (mode == AccessMode.CUSTOM || binding.paired), onClick = {
                     val selected = snapshot()
                     runAction {
                         selected.validate(BuildConfig.DEBUG)
-                        val role = if (selected.mode == AccessMode.HYBRID) "reviewer" else "analyst"
+                        val role = if (selected.mode == AccessMode.BASIC && policy?.profile == "hybrid") "reviewer" else "analyst"
                         val context = JSONObject().put("language", "Python").put("requirement", "输出整数 1")
                             .put("previous_stages", JSONObject().put("generator", JSONObject().put("code", "print(1)")))
                         val result = AccessClient(selected).request(ModelRequest(role, "Python", "简短验证当前阶段接口", context.toString()), 512)
@@ -212,9 +272,6 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                         val selected = snapshot()
                         runAction {
                             selected.validate(BuildConfig.DEBUG)
-                            if (selected.mode == AccessMode.HYBRID && caps?.hybridConfigured != true) {
-                                throw AccessFailure("unverified_hybrid", "请先检查电脑配置，确认 4B 已部署")
-                            }
                             withContext(Dispatchers.IO) { store.save(selected) }
                             onSaved(selected)
                             "已保存"

@@ -28,7 +28,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 private enum class Page { HOME, TASK, WORKSPACE, CODE, DEBUG, RUN, HISTORY, SETTINGS }
 
 @Composable
-fun AssistantApp(model: AssistantViewModel = viewModel()) {
+fun AssistantApp(
+    model: AssistantViewModel = viewModel(),
+    connectionSettings: (@Composable () -> Unit)? = null,
+    onConnectionSettings: (() -> Unit)? = null,
+) {
     var pageName by rememberSaveable { mutableStateOf(Page.HOME.name) }
     var templateToConfirm by rememberSaveable { mutableStateOf<String?>(null) }
     val page = Page.valueOf(pageName)
@@ -97,9 +101,9 @@ fun AssistantApp(model: AssistantViewModel = viewModel()) {
                     Page.WORKSPACE -> WorkspaceScreen(model, onBack = ::back, onCode = { model.clearActionError(); go(Page.CODE) }, onNew = { go(Page.TASK) })
                     Page.CODE -> CodeScreen(model, onBack = ::back, onDebug = { model.clearActionError(); go(Page.DEBUG) })
                     Page.DEBUG -> DebugScreen(model, onBack = ::back)
-                    Page.RUN -> RunnerScreen(model, onSettings = { go(Page.SETTINGS) })
+                    Page.RUN -> RunnerScreen(model, onSettings = onConnectionSettings ?: { go(Page.SETTINGS) })
                     Page.HISTORY -> HistoryScreen(model, onOpen = { record -> model.openRecord(record); go(Page.WORKSPACE) }, onNew = { go(Page.TASK) })
-                    Page.SETTINGS -> SettingsScreen(model)
+                    Page.SETTINGS -> if (connectionSettings != null) connectionSettings() else SettingsScreen(model)
                 }
             }
         }

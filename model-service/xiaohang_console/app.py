@@ -8,6 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from xiaohang_service.errors import ServiceError
+
 from .config_store import ConsoleError
 from .runtime import Runtime
 
@@ -59,7 +61,7 @@ def create_console(runtime: Runtime, token: str, *, port=18765, instance="", tes
                 "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": (
                     "default-src 'self'; script-src 'self'; style-src 'self'; "
-                    "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                    "img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; "
                     "base-uri 'none'; form-action 'self'"
                 ),
             }
@@ -69,6 +71,10 @@ def create_console(runtime: Runtime, token: str, *, port=18765, instance="", tes
     @app.exception_handler(ConsoleError)
     async def console_error(request, exc):
         return JSONResponse({"error": runtime.store.redact(exc.message)}, status_code=exc.status)
+
+    @app.exception_handler(ServiceError)
+    async def grant_error(request, exc):
+        return JSONResponse({"error": exc.message}, status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
@@ -92,7 +98,7 @@ def create_console(runtime: Runtime, token: str, *, port=18765, instance="", tes
 
     @app.post("/api/config")
     async def save_config(body: dict):
-        if runtime.job_task and not runtime.job_task.done():
+        if runtime.pair_lock.locked() or (runtime.job_task and not runtime.job_task.done()):
             raise ConsoleError("当前操作尚未完成，请稍后保存配置。", 409)
         result = runtime.store.save(body)
         runtime.last_checks.clear()
@@ -108,6 +114,32 @@ def create_console(runtime: Runtime, token: str, *, port=18765, instance="", tes
         if not value:
             raise ConsoleError("请先保存配置，控制台会生成服务访问令牌。")
         return {"token": value}
+
+    @app.get("/api/pairing/options")
+    async def pairing_options():
+        return await runtime.pairing_options()
+
+    @app.post("/api/pairing")
+    async def pairing(body: dict):
+        return await runtime.new_pairing(body)
+
+    @app.delete("/api/pairing")
+    async def cancel_pairing():
+        runtime.grants.cancel_pairing()
+        return {"message": "配对码已作废。"}
+
+    @app.patch("/api/grants/{device_id}")
+    async def update_grant(device_id: str, body: dict):
+        return runtime.update_grant(device_id, body)
+
+    @app.delete("/api/grants/{device_id}")
+    async def revoke_grant(device_id: str):
+        runtime.grants.revoke(device_id)
+        return {"message": "已解除绑定，这台手机的原有凭据立即失效。"}
+
+    @app.post("/api/firewall")
+    async def firewall():
+        return runtime.start_job("允许热点访问", runtime.allow_hotspot)
 
     @app.post("/api/network")
     async def network(body: dict):

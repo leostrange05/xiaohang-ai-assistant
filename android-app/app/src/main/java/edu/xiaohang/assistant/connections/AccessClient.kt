@@ -8,6 +8,8 @@ import edu.xiaohang.assistant.network.ModelResponse
 import edu.xiaohang.assistant.network.ModelServiceClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONException
 import org.json.JSONObject
 import java.util.UUID
@@ -16,6 +18,23 @@ data class AccessCapabilities(val cloudConfigured: Boolean, val hybridConfigured
                               val cloudModel: String?, val reviewModel: String?, val runnerEnabled: Boolean)
 
 class AccessClient(private val config: AccessConfig, private val http: JsonTransport = JsonTransport()) : ModelServiceClient {
+    private var workflowPolicy: DevicePolicy? = null
+    private val policyMutex = Mutex()
+
+    suspend fun devicePolicy(): DevicePolicy {
+        if (!config.paired) throw AccessFailure("pairing_required", "请先扫码绑定电脑")
+        val result = http.send(config.computerBaseUrl, "v1/device", config.computerToken,
+            computer = true, certificatePin = config.computerFingerprint)
+        val device = result.getJSONObject("device")
+        val policy = DevicePolicy.parse(device, result.getJSONObject("capabilities")
+            .optBoolean(device.getString("profile") + "_configured"))
+        if (policy.id != config.deviceId) throw AccessFailure("wrong_device", "电脑返回的设备身份不符，请重新扫码")
+        return policy
+    }
+
+    private suspend fun policyForWorkflow(): DevicePolicy = policyMutex.withLock {
+        workflowPolicy ?: devicePolicy().also { workflowPolicy = it }
+    }
     override suspend fun request(request: ModelRequest): ModelResponse = request(request, 2048)
 
     /** Discovery needs a provider URL and key, but not a model ID or computer service. */
@@ -73,20 +92,42 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
     private suspend fun computer(request: ModelRequest, maxTokens: Int): ModelResponse {
         // Validate role/context before sending; raw API URLs and provider keys are never sent here.
         AgentContract.messages(request)
+        val policy = if (config.mode == AccessMode.BASIC) policyForWorkflow() else null
+        if (policy != null && request.role in setOf("generator", "reviewer", "reviser")) {
+            // Retries/history reopen create a fresh client. Keep earlier stage grants coherent too.
+            val previous = JSONObject(request.context).optJSONObject("previous_stages")
+            previous?.keys()?.forEach { role ->
+                val meta = previous.optJSONObject(role)?.optJSONObject("_xh_meta")
+                if (meta == null || meta.optString("mode") != "managed" ||
+                    meta.optString("device_id") != policy.id || meta.optInt("policy_version") != policy.revision ||
+                    meta.optString("profile") != policy.profile) {
+                    throw AccessFailure("policy_changed", "前序阶段使用的授权方案已变化，请返回新建任务重新运行四阶段")
+                }
+            }
+        }
+        val profile = policy?.profile ?: config.mode.wire
         val payload = JSONObject().put("role", request.role).put("language", request.language)
             .put("instruction", request.instruction).put("context", request.context)
             .put("profile", config.mode.wire).put("max_tokens", maxTokens)
-        val response = http.send(config.computerBaseUrl, "v1/agent", config.computerToken, payload, computer = true)
+        policy?.let { payload.put("policy_version", it.revision) }
+        val response = http.send(config.computerBaseUrl, "v1/agent", config.computerToken, payload,
+            computer = true, certificatePin = config.computerFingerprint)
         try {
-            val expectedProvider = if (config.mode == AccessMode.HYBRID && request.role == "reviewer") "finetuned_4b" else "deepseek"
+            val expectedProvider = if (profile == "hybrid" && request.role == "reviewer") "finetuned_4b" else "deepseek"
             if (response.opt("success") != true || response.opt("source") != "model" ||
-                response.opt("profile") != config.mode.wire || response.opt("provider") != expectedProvider ||
+                response.opt("profile") != profile || response.opt("provider") != expectedProvider ||
                 response.opt("role") != request.role || response.opt("code_executed") != false) {
                 throw AccessFailure("wrong_route", "电脑返回的来源与当前模式不符，请核对服务版本和模型配置")
+            }
+            if (policy != null && (response.optString("device_id") != policy.id ||
+                response.optInt("policy_version") != policy.revision)) {
+                throw AccessFailure("wrong_policy", "返回的设备授权已变化，请重新开始任务")
             }
             if (response.opt("finish_reason") != "completed") throw AccessFailure("incomplete_output", "电脑模型返回了不完整回答", true)
             val model = requiredString(response, "model")
             val meta = metadata(request.role, expectedProvider, model, requiredString(response, "request_id"), response.optJSONObject("usage"))
+                .put("profile", profile)
+            policy?.let { meta.put("device_id", it.id).put("policy_version", it.revision) }
             val result = AgentContract.parse(request.role, requiredString(response, "content")).put("_xh_meta", meta)
             return ModelResponse(result.toString(), "completed")
         } catch (_: JSONException) { throw AccessFailure("invalid_response", "电脑返回的结果格式无效，请核对服务版本", true) }
@@ -114,9 +155,10 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
     }
 
     suspend fun capabilities(): AccessCapabilities {
-        val response = http.send(config.computerBaseUrl, "v1/capabilities", config.computerToken, computer = true)
+        val response = http.send(config.computerBaseUrl, "v1/capabilities", config.computerToken,
+            computer = true, certificatePin = config.computerFingerprint)
         if (response.opt("success") != true || response.opt("protocol") != "xiaohang-access-v1") {
-            throw AccessFailure("service_version", "电脑服务尚不支持三种接入方式，请使用 C 的新版启动入口")
+            throw AccessFailure("service_version", "电脑服务版本不匹配，请使用新版电脑控制台")
         }
         try {
             return AccessCapabilities(response.getBoolean("cloud_configured"), response.getBoolean("hybrid_configured"),
@@ -125,9 +167,12 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
     }
 
     override suspend fun execute(language: String, code: String, stdin: String): ExecutionResult {
+        if (config.mode == AccessMode.BASIC && !config.paired) throw AccessFailure("pairing_required", "请先扫码绑定电脑")
         if (config.computerBaseUrl.isBlank()) throw AccessFailure("runner_unconfigured", "代码运行仍需电脑隔离服务；自主接入的模型调用不依赖它")
+        val payload = JSONObject().put("language", language).put("code", code).put("stdin", stdin)
+        if (config.paired) payload.put("policy_version", policyForWorkflow().revision)
         val body = http.send(config.computerBaseUrl, "v1/execute", config.computerToken,
-            JSONObject().put("language", language).put("code", code).put("stdin", stdin), computer = true)
+            payload, computer = true, certificatePin = config.computerFingerprint)
         if (body.opt("success") != true) throw AccessFailure("execution_failed", "隔离执行服务未返回成功结果")
         val limits = body.optJSONObject("limits")
         return ExecutionResult(body.optString("status"), body.optString("stdout"), body.optString("stderr"),
@@ -141,7 +186,7 @@ object AccessClientFactory {
     fun create(context: Context, serviceUrl: String, serviceToken: String): ModelServiceClient = object : ModelServiceClient {
         private val delegate by lazy {
             val saved = AccessStore(context.applicationContext).load(serviceUrl)
-            val config = saved.copy(computerBaseUrl = serviceUrl,
+            val config = if (saved.paired || saved.mode == AccessMode.BASIC) saved else saved.copy(computerBaseUrl = serviceUrl,
                 computerToken = serviceToken.ifEmpty { saved.computerToken })
             AccessClient(config)
         }

@@ -16,7 +16,7 @@ class Activity:
             text = text.replace(secret, "[hidden]")
         return text[:160]
 
-    async def track(self, request_id, role, profile, language, action):
+    async def track(self, request_id, role, profile, language, action, device=None):
         row = {
             "id": request_id,
             "at": datetime.now(UTC).isoformat(),
@@ -28,6 +28,8 @@ class Activity:
             "elapsed_ms": 0,
             "error_code": "",
         }
+        if device:
+            row.update(device_id=device["id"], device_name=self.clean(device["name"]))
         self.rows.appendleft(row)
         started = monotonic()
         try:

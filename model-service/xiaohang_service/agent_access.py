@@ -20,7 +20,8 @@ class AgentRequest(RequestModel):
     language: Literal["C", "Python"]
     instruction: str = Field(default="", max_length=8000)
     context: VerbatimText = Field(min_length=1, max_length=48000)
-    profile: Literal["cloud", "hybrid"] = "cloud"
+    profile: Literal["cloud", "hybrid", "managed"] = "cloud"
+    policy_version: int | None = Field(default=None, ge=1)
     max_tokens: int = Field(default=2048, ge=64, le=8192)
 
     @field_validator("context")
@@ -34,12 +35,21 @@ class AgentRequest(RequestModel):
 class AgentResponse(GenerateResponse):
     profile: Literal["cloud", "hybrid"]
     provider: Literal["deepseek", "finetuned_4b"]
+    device_id: str | None = None
+    policy_version: int | None = None
 
 
 class ExecuteRequest(RequestModel):
     language: Literal["C", "Python"]
     code: VerbatimText = Field(min_length=1, max_length=16000)
     stdin: VerbatimText = Field(default="", max_length=8000)
+    policy_version: int | None = Field(default=None, ge=1)
+
+
+class PairRequest(RequestModel):
+    code: str = Field(min_length=32, max_length=128)
+    name: str = Field(min_length=1, max_length=60)
+    existing_token: str = Field(default="", max_length=256)
 
 
 def cloud_configured(config: Settings) -> bool:

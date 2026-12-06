@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小航 · 服务控制台</title><link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小航 · 服务控制台</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/devices.css"><script src="/assets/app.js" defer></script></head>
 <body>
 <aside class="sidebar">
   <div class="brand">小航<span>本机服务控制台</span></div>
   <nav aria-label="控制台导航">
     <button class="nav active" data-page="overview">服务概览</button>
     <button class="nav" data-page="models">模型配置</button>
-    <button class="nav" data-page="devices">手机与运行环境</button>
+    <button class="nav" data-page="devices">手机管理</button>
     <button class="nav" data-page="records">调用记录</button>
   </nav>
   <button id="exit" class="quit">退出控制台</button>
@@ -17,9 +17,9 @@
 <header><h1 id="page-title">服务概览</h1><label class="recording"><input id="recording" type="checkbox">录屏模式</label></header>
 <div id="notice" class="notice" role="status" hidden></div>
 <div id="job" class="job" role="status" hidden><span id="job-text"></span><button id="cancel-job">取消操作并停止 API</button></div>
+<div id="restart-hint" class="hint" hidden>模型配置已保存，需到“服务概览”重启 API 才会生效。</div>
 <section data-view="overview">
   <div class="service-toolbar"><div><strong id="api-state">正在连接控制台…</strong><p id="api-address" class="muted">http://127.0.0.1:8765</p></div><div class="actions"><button class="primary" data-service="start">启动服务</button><button data-service="restart">重启</button><button data-service="stop">停止</button></div></div>
-  <div id="restart-hint" class="hint" hidden>配置已保存，重启 API 服务后生效。</div>
   <div class="status-grid">
     <article><span>DeepSeek</span><strong id="cloud-status">未检查</strong><small id="cloud-model">—</small><button data-test="cloud">测试连接</button></article>
     <article><span>4B 代码审查</span><strong id="review-status">待部署</strong><small id="review-model">尚未配置</small><button data-test="review">测试连接</button></article>
@@ -46,9 +46,9 @@
     <div class="row"><label class="grow">模型 ID<input id="review_model_name" list="review-model-list" placeholder="与推理服务公布的型号一致"><datalist id="review-model-list"></datalist></label><button type="button" data-models="review">获取模型列表</button></div>
     <label class="checkline"><input id="review_json_mode" type="checkbox">推理服务支持 JSON 输出参数</label>
   </article>
-  <details class="panel"><summary>访问令牌与运行设置</summary>
-    <p class="help">首次保存会自动生成手机访问令牌。重新生成后，手机也需更新。</p>
-    <div class="actions"><button type="button" id="copy-token">复制服务访问令牌</button><label class="checkline"><input id="renew_service_token" type="checkbox">保存时重新生成令牌</label></div>
+  <details class="panel"><summary>运行设置与维护令牌</summary>
+    <p class="help">手机使用独立授权，扫码自动保存。此维护令牌仅用于本机脚本，不要发给手机用户。</p>
+    <div class="actions"><button type="button" id="copy-token">复制维护令牌</button><label class="checkline"><input id="renew_service_token" type="checkbox">保存时更新维护令牌</label></div>
     <div class="row"><label>请求超时 / 秒<input id="request_timeout_seconds" type="number" min="1" max="300" required></label><label>输出 token 上限<input id="max_output_tokens" type="number" min="64" max="8192" required></label></div>
     <div class="row"><label>每次启动调用上限<input id="max_requests" type="number" min="1" required></label><label>同时调用数<input id="max_concurrent_requests" type="number" min="1" max="32" required></label></div>
     <div class="row"><label>DeepSeek 思考模式<select id="thinking_mode"><option value="disabled">关闭（当前流程使用）</option><option value="enabled">开启</option><option value="omit">不发送此参数</option></select></label><label class="checkline"><input id="json_mode" type="checkbox">DeepSeek 使用 JSON 输出</label></div>
@@ -60,19 +60,21 @@
  </form>
 </section>
 <section data-view="devices" hidden>
-  <article class="panel"><div class="section-heading"><h2>USB 手机</h2><button id="refresh-devices">检测设备</button></div>
+  <article class="panel"><div class="section-heading"><div><h2>手机授权 <span id="grant-count" class="muted">0 台</span></h2><p class="help">手机与电脑连接同一热点，在 App 的基础模式中扫码绑定。</p></div><button id="download-apk">下载当前 APK</button></div>
+    <div class="row"><label>电脑连接热点的地址<select id="pair-host"><option value="">正在检测网络…</option></select></label><button id="refresh-network">刷新地址</button></div>
+    <div class="row"><label>新手机默认方案<select id="pair-profile"><option value="cloud">普通 DeepSeek</option><option value="hybrid">DeepSeek + 微调 4B 审查</option></select></label><label>调用额度 / 次<input id="pair-quota" type="number" min="1" max="100000" value="100"></label></div>
+    <div class="actions"><button id="generate-pair" class="primary">生成配对码</button><button id="allow-hotspot">允许热点访问</button></div>
+    <p class="help">生成时自动启动加密 API。首次连接若被 Windows 防火墙拦截，点击“允许热点访问”并确认管理员提示。仅放行本地网络的 API 端口。</p>
+    <p class="help">每个码限一台手机、5 分钟有效。改换热点后重新生成并扫描，同一电脑会保留已有授权与额度。基础模式的模型方案只能在这里修改。</p>
+  </article>
+  <div class="table-wrap grant-table"><table><thead><tr><th>手机 / 最近访问</th><th>分配的模型方案</th><th>调用额度</th><th>管理</th></tr></thead><tbody id="grants"><tr><td colspan="4" class="empty">尚未绑定手机。生成配对码后，用 App 扫码即可。</td></tr></tbody></table></div>
+  <p class="help">额度按模型请求或代码执行次数计，完整四阶段至少 4 次；失败请求也计入，服务未配置、授权拒绝不计。设备额度重启后保留；另受模型配置页的本次服务总调用上限约束。最近访问不代表手机实时在线。</p>
+  <details class="panel"><summary>USB 安装与诊断（可选）</summary>
+    <div class="section-heading"><h2>USB 手机</h2><button id="refresh-devices">检测设备</button></div>
     <p class="help">手机开启 USB 调试并授权这台电脑。端口转发不要求手机和电脑处于同一 Wi-Fi。</p>
     <label>已连接设备<select id="device-select"><option value="">尚未检测设备</option></select></label>
     <div class="actions"><button data-device="connect" class="primary">连接手机服务</button><button data-device="disconnect">取消转发</button><button data-device="install">安装当前 APK</button><button data-device="open">打开 App</button></div>
-    <div class="connection-info"><span>手机端服务地址</span><code id="phone-url">http://127.0.0.1:8765</code><button id="copy-phone-url">复制地址</button><button id="copy-phone-token">复制访问令牌</button></div>
-    <p class="help">手机选择“云端协作”或“混合协作”，粘贴上面的地址和令牌。自主接入直接连接供应商，不经过本控制台。</p>
-    <button id="download-apk">下载当前 APK</button>
-  </article>
-  <details class="panel"><summary>网络监听（高级）</summary>
-    <p class="help">USB 连接无需修改。手机通过局域网或 Tailscale 远程连接时，当前 App 要求 HTTPS 网关地址；只填写电脑 IP 不够。本机的 HTTPS 网关可以直接转发到上方本机地址。</p>
-    <p class="help">只有网关在另一台机器时才需开启网络监听，并允许 Windows 防火墙访问此服务。本控制台不配置 HTTPS 证书或网关，始终只允许本机访问。</p>
-    <div class="actions"><label class="checkline"><input id="network-access" type="checkbox">允许外部网关访问 API</label><button id="save-network">保存网络设置</button></div>
-    <p id="network-addresses" class="help"></p>
+    <p class="help">日常使用选择上方热点扫码。此处用于安装 APK、打开 App 和 ADB 端口转发诊断。</p>
   </details>
   <article class="panel"><div class="section-heading"><h2>Docker 运行环境</h2><strong id="docker-state">尚未检查</strong></div>
     <p class="help">只有编译运行代码需要 Docker；模型调用不依赖它。首次准备镜像需要联网下载。</p>
@@ -91,5 +93,6 @@
   <div class="table-wrap"><table><thead><tr><th>时间</th><th>阶段</th><th>模式 / 模型</th><th>耗时</th><th>结果</th></tr></thead><tbody id="events"><tr><td colspan="5" class="empty">还没有调用。手机或控制台发起任务后会显示在这里。</td></tr></tbody></table></div>
 </section>
 <dialog id="log-dialog"><div class="section-heading"><h2>启动日志</h2><button id="close-log">关闭</button></div><pre id="log-text"></pre></dialog>
+<dialog id="pair-dialog"><div class="section-heading"><h2>用小航 App 扫码</h2><button id="close-pair">关闭并作废</button></div><p class="help">基础模式 → 扫码绑定电脑。请只把此码交给允许使用服务的人。</p><img id="pair-image" alt="一次性手机配对二维码"><p id="pair-address" class="help"></p><p id="pair-expiry"></p><button id="copy-pair">复制配对文本</button><p class="help">相机不方便时，可在 App 中粘贴配对文本。二维码与文本具有同样的授权作用。</p></dialog>
 </main>
 </body></html>

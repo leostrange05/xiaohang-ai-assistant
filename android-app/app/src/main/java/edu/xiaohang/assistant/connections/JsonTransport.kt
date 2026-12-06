@@ -8,6 +8,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
 
 class AccessFailure(val code: String, message: String, val retryable: Boolean = false) : IOException(message)
 
@@ -16,10 +18,14 @@ class JsonTransport(
     private val readTimeoutMillis: Int = 90_000,
 ) {
     suspend fun send(base: String, path: String, token: String, payload: JSONObject? = null,
-                     computer: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+                     computer: Boolean = false, certificatePin: String = ""): JSONObject = withContext(Dispatchers.IO) {
         if (token.any { it == '\r' || it == '\n' }) throw AccessFailure("invalid_token", "令牌不能包含换行")
         val connection = endpoint(base, path, allowLocalHttp).toURL().openConnection() as HttpURLConnection
         try {
+            if (certificatePin.isNotEmpty()) {
+                if (!computer || connection !is HttpsURLConnection) throw AccessFailure("https_required", "电脑配对必须使用 HTTPS")
+                ComputerIdentity.configure(connection, certificatePin)
+            }
             connection.apply {
                 requestMethod = if (payload == null) "GET" else "POST"
                 connectTimeout = 15_000; readTimeout = readTimeoutMillis
@@ -66,6 +72,7 @@ class JsonTransport(
             }
             JSONObject(body)
         } catch (e: AccessFailure) { throw e }
+        catch (_: SSLException) { throw AccessFailure("certificate_rejected", "无法确认服务身份或证书已过期；电脑连接请重新扫码核对") }
         catch (_: SocketTimeoutException) { throw AccessFailure("timeout", "等待模型或电脑服务超时", true) }
         catch (_: JSONException) { throw AccessFailure("invalid_response", "接口返回了无效 JSON", true) }
         catch (_: IOException) { throw AccessFailure("unreachable", "无法连接，请检查地址、网络与服务状态", true) }

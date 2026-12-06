@@ -1,0 +1,14 @@
+.grant-table{margin:20px 0 12px}
+.grant-table input,.grant-table select{margin:0 0 7px;font-size:12px;min-width:90px}
+.grant-table .grant-name{min-width:140px}
+.grant-table .grant-profile{min-width:210px}
+.grant-table .grant-quota{max-width:100px}
+.grant-actions{display:flex;gap:6px;flex-wrap:wrap;min-width:160px}
+.grant-actions button{font-size:12px;padding:6px 9px}
+.grant-dirty{color:#94753e}
+#pair-dialog{width:min(510px,94vw);text-align:center}
+#pair-image{display:block;width:min(340px,100%);height:auto;aspect-ratio:1;margin:12px auto;background:white}
+#pair-expiry{font-size:13px;color:#365747}
+#pair-dialog .section-heading{text-align:left}
+#grant-count{font-size:12px;font-weight:400;margin-left:10px}
+.recording-on #copy-token,.recording-on #generate-pair{visibility:hidden}

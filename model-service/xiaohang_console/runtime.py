@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -14,8 +15,14 @@ from time import monotonic
 from uuid import uuid4
 
 import httpx
+import qrcode
+import qrcode.image.svg
+
+from xiaohang_service.agent_access import capabilities
+from xiaohang_service.devices import DeviceStore
 
 from .config_store import ConfigStore, ConsoleError
+from .tls import LocalIdentity
 
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
@@ -62,13 +69,43 @@ class Runtime:
         self.devices = []
         self.docker = {"checked": False, "engine": False, "image": False}
         self.lock = asyncio.Lock()
+        self.pair_lock = asyncio.Lock()
+        self.running_tls = False
+        self._grants = None
+        self._api_client = None
+        self._address_cache = None
+        self._address_checked = 0
+
+    @property
+    def identity(self):
+        return LocalIdentity(self.directory / "tls")
+
+    @property
+    def grants(self):
+        path = self.directory / "devices.sqlite3"
+        if self._grants is None or self._grants.path != path:
+            self._grants = DeviceStore(path)
+        return self._grants
 
     def network_access(self):
+        return self.preferences().get("network_access") is True
+
+    def preferences(self):
         path = self.directory / "preferences.json"
         try:
-            return json.loads(path.read_text(encoding="utf-8")).get("network_access") is True
+            result = json.loads(path.read_text(encoding="utf-8"))
+            return result if isinstance(result, dict) else {}
         except (OSError, ValueError, AttributeError):
-            return False
+            return {}
+
+    def pairing_enabled(self):
+        return self.preferences().get("pairing_enabled") is True
+
+    def save_preferences(self, values):
+        self.directory.mkdir(exist_ok=True)
+        temp = self.directory / "preferences.tmp"
+        temp.write_text(json.dumps({**self.preferences(), **values}), encoding="utf-8")
+        os.replace(temp, self.directory / "preferences.json")
 
     def save_network(self, enabled):
         if not isinstance(enabled, bool):
@@ -77,26 +114,157 @@ class Runtime:
             raise ConsoleError("请等待当前操作完成。", 409)
         if enabled and not self.store.load().service_token.get_secret_value():
             raise ConsoleError("请先在模型配置页保存一次配置，生成手机访问令牌。")
-        self.directory.mkdir(exist_ok=True)
-        temp = self.directory / "preferences.tmp"
-        temp.write_text(json.dumps({"network_access": enabled}), encoding="utf-8")
-        os.replace(temp, self.directory / "preferences.json")
+        self.save_preferences({"network_access": enabled})
         return {"message": "网络设置已保存。重启 API 服务后生效。"}
 
     def phone_addresses(self):
-        if not self.network_access():
-            return []
-        try:
-            addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-        except OSError:
-            return []
-        return sorted(
-            {
-                f"http://{item[4][0]}:{self.port}"
-                for item in addresses
-                if not item[4][0].startswith(("127.", "169.254."))
-            }
+        if self._address_cache is None or monotonic() - self._address_checked > 15:
+            try:
+                addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                self._address_cache = sorted(
+                    {
+                        item[4][0]
+                        for item in addresses
+                        if not item[4][0].startswith(("127.", "169.254."))
+                    }
+                )
+            except OSError:
+                self._address_cache = []
+            self._address_checked = monotonic()
+        scheme = "https" if self.pairing_enabled() else "http"
+        return [f"{scheme}://{host}:{self.port}" for host in self._address_cache]
+
+    async def pairing_options(self):
+        interfaces = {}
+        if os.name == "nt":
+            try:
+                _, output = await command(
+                    [
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-Command",
+                        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                        "@(Get-NetIPAddress -AddressFamily IPv4 | "
+                        "Select-Object IPAddress,InterfaceAlias) | ConvertTo-Json -Compress",
+                    ],
+                    timeout=8,
+                )
+                rows = json.loads(output.lstrip("\ufeff"))
+                for row in rows if isinstance(rows, list) else [rows]:
+                    interfaces[row["IPAddress"]] = row["InterfaceAlias"]
+            except (ConsoleError, ValueError, KeyError, TypeError):
+                pass
+        addresses = []
+        self._address_checked = 0
+        for url in await asyncio.to_thread(self.phone_addresses):
+            host = httpx.URL(url).host
+            if ipaddress.ip_address(host).is_private:
+                addresses.append(
+                    {"host": host, "label": f"{interfaces.get(host, '网络连接')} · {host}"}
+                )
+        addresses.sort(
+            key=lambda a: (
+                not any(x in a["label"].lower() for x in ("wi-fi", "wlan", "无线")),
+                a["label"],
+            )
         )
+        return {
+            "addresses": addresses,
+            "hybrid_configured": capabilities(self.store.load())["hybrid_configured"],
+        }
+
+    def check_profile(self, profile):
+        if not isinstance(profile, str) or profile not in {"cloud", "hybrid"}:
+            raise ConsoleError("请选择普通 DeepSeek 或微调 4B 审查。")
+        if profile == "hybrid" and not capabilities(self.store.load())["hybrid_configured"]:
+            raise ConsoleError("4B 审查尚未配置，请先在模型配置页填写接口和型号。")
+
+    async def new_pairing(self, body):
+        if set(body) - {"host", "profile", "quota"}:
+            raise ConsoleError("配对设置字段无效。")
+        host = body.get("host", "")
+        if not isinstance(host, str) or host not in {
+            httpx.URL(url).host for url in await asyncio.to_thread(self.phone_addresses)
+        }:
+            raise ConsoleError("请选择电脑当前的热点 / Wi-Fi 地址，然后生成配对码。")
+        profile, quota = body.get("profile", "cloud"), body.get("quota", 100)
+        self.check_profile(profile)
+        self.grants.validate_policy(profile, quota)
+        if self.job_task and not self.job_task.done():
+            raise ConsoleError("请等待当前操作完成再生成配对码。", 409)
+        async with self.pair_lock:
+            try:
+                self.identity.ensure()
+            except (OSError, ValueError) as exc:
+                raise ConsoleError(
+                    "本机加密证书无法加载，请检查 .console/tls 中的证书文件。", 503
+                ) from exc
+            if not self.pairing_enabled():
+                # Invalidate legacy shared phone credentials when device grants take over.
+                self.store.save({"renew_service_token": True})
+            self.save_preferences({"network_access": True, "pairing_enabled": True})
+            if self.alive() and self.running_fingerprint != self.fingerprint():
+                await self.stop()
+            await self.start()
+            pending = self.grants.issue(profile, quota)
+            payload = json.dumps(
+                {
+                    "type": "xiaohang-pair",
+                    "version": 1,
+                    "base_url": f"https://{host}:{self.port}",
+                    "certificate_sha256": self.identity.fingerprint(),
+                    "code": pending["code"],
+                    "expires_at": int(pending["expires_at"]),
+                },
+                separators=(",", ":"),
+            )
+            qr = qrcode.make(payload, image_factory=qrcode.image.svg.SvgPathImage, border=4)
+            return {
+                "payload": payload,
+                "svg": qr.to_string().decode(),
+                "expires_at": pending["expires_at"],
+                "url": f"https://{host}:{self.port}",
+            }
+
+    def update_grant(self, device_id, values):
+        if "profile" in values:
+            current = next((d for d in self.grants.list() if d["id"] == device_id), None)
+            if not current or current["profile"] != values["profile"]:
+                self.check_profile(values["profile"])
+        message = "设备授权已更新，立即生效。"
+        if self.alive() and self.running_fingerprint != self.fingerprint():
+            message += "模型配置尚有未生效的修改，请到服务概览重启 API。"
+        return {"devices": self.grants.update(device_id, values), "message": message}
+
+    async def allow_hotspot(self):
+        if os.name != "nt":
+            raise ConsoleError(
+                "此按钮用于 Windows 防火墙，请在当前系统中允许本地网络访问服务端口。"
+            )
+        script = self.root / "allow-hotspot.ps1"
+        program = Path(sys._base_executable).resolve()
+        # Values are passed as positional arguments, never interpolated into shell source.
+        wrapper = self.root / "request-hotspot.ps1"
+        code, _ = await command(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(wrapper),
+                "-RuleScript",
+                str(script),
+                "-Program",
+                str(program),
+                "-Port",
+                str(self.port),
+            ],
+            timeout=180,
+        )
+        if code:
+            raise ConsoleError("未完成防火墙授权，请点击按钮后允许 Windows 管理员提示。", 409)
+        return {"message": "已允许本地网络访问 API 端口；控制台仍然仅限本机。"}
 
     def alive(self):
         return self.process is not None and self.process.poll() is None
@@ -106,6 +274,7 @@ class Runtime:
             json.dumps(
                 {
                     "network_access": self.network_access(),
+                    "pairing_enabled": self.pairing_enabled(),
                     **{k: v for k, v in self.store.environment().items() if k.startswith("XH_")},
                 },
                 sort_keys=True,
@@ -120,19 +289,28 @@ class Runtime:
         )
         if timeout is None:
             timeout = self.store.load().request_timeout_seconds + 10
+        client = self._api_client
+        temporary = client is None
+        if temporary:
+            client = httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+                verify=self.identity.context() if self.running_tls else True,
+            )
         try:
-            async with httpx.AsyncClient(
-                trust_env=False, follow_redirects=False, timeout=timeout
-            ) as client:
-                response = await client.request(
-                    method or ("GET" if body is None else "POST"),
-                    self.base + path,
-                    json=body,
-                    headers=headers,
-                )
+            response = await client.request(
+                method or ("GET" if body is None else "POST"),
+                self.base + path,
+                json=body,
+                headers=headers,
+                timeout=timeout,
+            )
             data = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             raise ConsoleError("API 服务无法连接或响应无效，请检查服务状态。", 503) from exc
+        finally:
+            if temporary:
+                await client.aclose()
         if response.status_code >= 300:
             error = data.get("error", {}) if isinstance(data, dict) else {}
             error = error if isinstance(error, dict) else {}
@@ -147,7 +325,7 @@ class Runtime:
         error = ""
         if alive:
             try:
-                state = await self.call("/_local/state", control=True, timeout=1)
+                state = await self.call("/_local/state", control=True, timeout=2)
                 for row in reversed(state["events"]):
                     self.events[row["id"]] = row
                 while len(self.events) > 200:
@@ -169,7 +347,12 @@ class Runtime:
             "docker": self.docker,
             "apk_available": self.apk().is_file(),
             "network_access": self.network_access(),
-            "phone_addresses": self.phone_addresses(),
+            "phone_addresses": await asyncio.to_thread(self.phone_addresses)
+            if self.network_access()
+            else [],
+            "paired_devices": self.grants.list(),
+            "pairing_active": self.grants.pairing_active(),
+            "pairing_enabled": self.pairing_enabled(),
         }
 
     async def start(self):
@@ -196,6 +379,18 @@ class Runtime:
             if self.network_access() and not env["XH_SERVICE_TOKEN"]:
                 raise ConsoleError("网络访问需要服务访问令牌，请先保存配置。")
             env["XH_CONSOLE_CONTROL_TOKEN"] = self.control_token
+            self.running_tls = self.pairing_enabled()
+            self.base = f"{'https' if self.running_tls else 'http'}://127.0.0.1:{self.port}"
+            tls_args = []
+            if self.running_tls:
+                self.identity.ensure()
+                env["XH_DEVICE_DB"] = str(self.grants.path)
+                tls_args = [
+                    "--ssl-certfile",
+                    str(self.identity.cert),
+                    "--ssl-keyfile",
+                    str(self.identity.key),
+                ]
             self.running_service_token = env["XH_SERVICE_TOKEN"]
             self.running_fingerprint = self.fingerprint()
             with (self.directory / "service.log").open("w", encoding="utf-8") as log:
@@ -208,6 +403,7 @@ class Runtime:
                         str(self.port),
                         "--host",
                         "0.0.0.0" if self.network_access() else "127.0.0.1",
+                        *tls_args,
                     ],
                     cwd=self.root,
                     env=env,
@@ -215,6 +411,15 @@ class Runtime:
                     stderr=log,
                     creationflags=FLAGS,
                 )
+            # Reuse loopback connections / TLS state across status polls. Recreating
+            # SSL contexts on every poll can starve concurrent restart checks on Windows.
+            if self._api_client:
+                await self._api_client.aclose()
+            self._api_client = httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+                verify=self.identity.context() if self.running_tls else True,
+            )
             deadline = monotonic() + 12
             while monotonic() < deadline and self.alive():
                 try:
@@ -254,6 +459,9 @@ class Runtime:
             if row["status"] == "running":
                 row.update(status="failed", error_code="service_stopped")
         self.process = None
+        client, self._api_client = self._api_client, None
+        if client:
+            await client.aclose()
 
     async def stop(self):
         async with self.lock:
@@ -265,6 +473,8 @@ class Runtime:
         return await self.start()
 
     def start_job(self, label, action):
+        if self.pair_lock.locked():
+            raise ConsoleError("正在生成配对码，请稍后再操作。", 409)
         if self.job_task and not self.job_task.done():
             raise ConsoleError("请等待当前操作完成。", 409)
         self.job = {
@@ -557,3 +767,5 @@ class Runtime:
             self.job_task.cancel()
             await asyncio.gather(self.job_task, return_exceptions=True)
         await self.stop()
+        if self._grants:
+            self.grants.cancel_pairing()
