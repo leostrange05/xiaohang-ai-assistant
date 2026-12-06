@@ -25,7 +25,7 @@ class LocalPythonRunner(private val context: Context) {
     suspend fun execute(code: String, stdin: String, limits: PythonLimits = PythonLimits()): ExecutionResult = withContext(Dispatchers.Main) {
         if (code.length > 16000 || stdin.length > 8000) throw IOException("代码最多 16000 字，标准输入最多 8000 字。")
         if (Build.VERSION.SDK_INT < 26 || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROCESS) || !WebViewCompat.isMultiProcessEnabled()) {
-            throw IOException("当前系统 WebView 不支持多进程隔离，无法在本机安全运行 Python。请升级系统和 WebView。")
+            throw IOException("当前系统 WebView 不支持多进程隔离，无法在本机安全运行 Python。可切换到电脑 Docker，或更新系统和 WebView。")
         }
         val webView = WebView(context.applicationContext)
         try {

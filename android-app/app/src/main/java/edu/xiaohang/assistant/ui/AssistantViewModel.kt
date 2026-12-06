@@ -71,6 +71,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     var runnerLanguage by mutableStateOf("C")
     var runnerCode by mutableStateOf("")
     var runnerStdin by mutableStateOf("")
+    var pythonRunsOnComputer by mutableStateOf(pythonSettings.getBoolean("run_on_computer", false))
+        private set
     var pythonLimits by mutableStateOf(PythonLimits(
         pythonSettings.getInt("timeout_seconds", 8).coerceIn(PythonLimits.TIME_RANGE),
         pythonSettings.getInt("output_chars", 8192).coerceIn(PythonLimits.OUTPUT_RANGE)
@@ -140,9 +142,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun client() = AccessClientFactory.create(getApplication(), serviceUrl, serviceToken)
-    private suspend fun runCode(language: String, code: String, stdin: String): ExecutionResult =
-        if (language.equals("Python", ignoreCase = true)) LocalPythonRunner(getApplication()).execute(code, stdin, pythonLimits)
-        else client().execute(language, code, stdin)
+    private suspend fun runCode(language: String, code: String, stdin: String): ExecutionResult {
+        if (!language.equals("Python", ignoreCase = true)) return client().execute(language, code, stdin)
+        if (!pythonRunsOnComputer) return LocalPythonRunner(getApplication()).execute(code, stdin, pythonLimits)
+        val result = client().execute("Python", code, stdin)
+        return result.copy(limits = listOf("电脑 Docker", result.limits).filter { it.isNotBlank() }.joinToString(" · "))
+    }
+
+    fun savePythonExecutionTarget(onComputer: Boolean) {
+        if (actionBusy || pythonRunsOnComputer == onComputer) return
+        pythonRunsOnComputer = onComputer
+        pythonSettings.edit().putBoolean("run_on_computer", onComputer).apply()
+        if (runnerLanguage.equals("Python", ignoreCase = true)) clearRunnerResult()
+        if (submittedInput?.language.equals("Python", ignoreCase = true)) clearExecutionResult()
+    }
+
     fun savePythonLimits(limits: PythonLimits) {
         pythonLimits = limits
         pythonSettings.edit().putInt("timeout_seconds", limits.timeoutSeconds).putInt("output_chars", limits.outputChars).apply()
