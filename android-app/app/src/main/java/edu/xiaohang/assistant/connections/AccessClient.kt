@@ -18,6 +18,31 @@ data class AccessCapabilities(val cloudConfigured: Boolean, val hybridConfigured
 class AccessClient(private val config: AccessConfig, private val http: JsonTransport = JsonTransport()) : ModelServiceClient {
     override suspend fun request(request: ModelRequest): ModelResponse = request(request, 2048)
 
+    /** Discovery needs a provider URL and key, but not a model ID or computer service. */
+    suspend fun listModels(): List<String> {
+        if (config.mode != AccessMode.CUSTOM) throw AccessFailure("models_mode", "仅自主接入可获取供应商模型列表")
+        if (config.apiKey.isBlank()) throw AccessFailure("not_configured", "请先填写 API Key")
+        val response = try {
+            http.send(config.apiBaseUrl, "models", config.apiKey)
+        } catch (e: AccessFailure) {
+            if (e.code in setOf("http_404", "http_405")) {
+                throw AccessFailure("models_unsupported", "该地址不支持获取模型列表，可手动填写模型 ID")
+            }
+            throw e
+        }
+        val data = response.optJSONArray("data")
+            ?: throw AccessFailure("invalid_model_list", "模型列表格式不兼容，可手动填写模型 ID")
+        val ids = linkedSetOf<String>()
+        for (i in 0 until data.length()) {
+            val id = (data.optJSONObject(i)?.opt("id") as? String)?.trim()
+            if (!id.isNullOrBlank() && id.none { it.isISOControl() }) ids.add(id)
+        }
+        if (data.length() > 0 && ids.isEmpty()) {
+            throw AccessFailure("invalid_model_list", "接口未返回有效的模型 ID，可手动填写")
+        }
+        return ids.toList()
+    }
+
     suspend fun request(request: ModelRequest, maxTokens: Int): ModelResponse {
         config.validate(BuildConfig.DEBUG)
         if (request.language !in setOf("C", "Python") || request.context.length > 48000 ||

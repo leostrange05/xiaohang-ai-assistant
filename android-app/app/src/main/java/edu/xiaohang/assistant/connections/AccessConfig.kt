@@ -43,7 +43,7 @@ internal fun endpoint(baseUrl: String, path: String, allowLocalHttp: Boolean): U
         base.rawUserInfo != null || base.rawQuery != null || base.rawFragment != null) {
         throw IOException("请填写 HTTPS 基础地址；调试版仅支持本机或模拟器本机 HTTP")
     }
-    if (listOf("/chat/completions", "/v1/agent", "/v1/execute").any { base.path.trimEnd('/').endsWith(it) }) {
+    if (listOf("/chat/completions", "/models", "/v1/agent", "/v1/execute").any { base.path.trimEnd('/').endsWith(it) }) {
         throw IOException("请填写基础地址，不要包含具体接口路径")
     }
     return base.resolve(path)

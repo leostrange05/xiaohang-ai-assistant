@@ -70,6 +70,94 @@ class AccessClientTest {
         assertFalse(body.has("thinking"))
     }
 
+    @Test fun modelDiscoveryUsesProviderGetWithPathPrefixAndNoSelectedModel() = runBlocking {
+        for (prefix in listOf("/", "/v1/", "/gateway/v1/")) {
+            upstream.enqueue(mock("""{"object":"list","data":[{"id":"model-b","name":"Display name"},{"id":"model-a"},{"id":"model-b"}]}"""))
+            val base = upstream.url(prefix).newBuilder().host("127.0.0.1").build().toString()
+            val models = AccessClient(config.copy(apiBaseUrl = base, apiModel = "",
+                computerBaseUrl = "", computerToken = "")).listModels()
+            assertEquals(listOf("model-b", "model-a"), models)
+            val sent = upstream.takeRequest()
+            assertEquals("GET", sent.method)
+            assertEquals(prefix + "models", sent.path)
+            assertEquals("Bearer user-model-key", sent.getHeader("Authorization"))
+            assertEquals(0L, sent.bodySize)
+        }
+        assertEquals(0, computer.requestCount)
+        assertEquals("https://api.deepseek.com/models", endpoint("https://api.deepseek.com", "models", false).toString())
+        assertEquals("https://api.deepseek.com/v1/models", endpoint("https://api.deepseek.com/v1", "models", false).toString())
+    }
+
+    @Test fun manualModelStillWorksWhenModelListingIsUnavailable() = runBlocking {
+        upstream.enqueue(mock("private user-model-key", 404))
+        val client = AccessClient(config.copy(apiModel = "manual-unlisted-model"))
+        assertEquals("models_unsupported", failure { client.listModels() }.code)
+        assertEquals("/v1/models", upstream.takeRequest().path)
+        upstream.enqueue(mock(reply()))
+        client.request(request)
+        val sent = upstream.takeRequest()
+        assertEquals("/v1/chat/completions", sent.path)
+        assertEquals("manual-unlisted-model", JSONObject(sent.body.readUtf8()).getString("model"))
+    }
+
+    @Test fun modelDiscoveryDoesNotSelectFirstModelOrRequireItInCatalog() = runBlocking {
+        upstream.enqueue(mock("""{"data":[{"id":"another-model"}]}"""))
+        val client = AccessClient(config)
+        assertEquals(listOf("another-model"), client.listModels())
+        upstream.takeRequest()
+        upstream.enqueue(mock(reply()))
+        client.request(request)
+        assertEquals("my-model", JSONObject(upstream.takeRequest().body.readUtf8()).getString("model"))
+    }
+
+    @Test fun modelDiscoveryValidatesConfigurationBeforeSendingCredentials() {
+        assertEquals("not_configured", failure { AccessClient(config.copy(apiKey = " ")).listModels() }.code)
+        assertEquals("models_mode", failure { AccessClient(config.copy(mode = AccessMode.CLOUD)).listModels() }.code)
+        assertEquals("models_mode", failure { AccessClient(config.copy(mode = AccessMode.HYBRID)).listModels() }.code)
+        assertEquals("invalid_token", failure { AccessClient(config.copy(apiKey = "bad\nkey")).listModels() }.code)
+        for (base in listOf("http://remote.example/v1", "https://user:key@example.org/v1",
+            "https://example.org/v1?key=secret", config.apiBaseUrl + "models")) {
+            assertThrows(java.io.IOException::class.java) { runBlocking { AccessClient(config.copy(apiBaseUrl = base)).listModels() } }
+        }
+        assertEquals(0, upstream.requestCount); assertEquals(0, computer.requestCount)
+    }
+
+    @Test fun emptyModelCatalogIsValidButMalformedCatalogIsRejected() = runBlocking {
+        upstream.enqueue(mock("""{"data":[]}"""))
+        assertTrue(AccessClient(config).listModels().isEmpty())
+        for (body in listOf("{}", """{"data":{}}""", """{"data":[{},null,7,{"id":" "},{"id":null},{"id":"bad\nmodel"}]}""")) {
+            upstream.enqueue(mock(body))
+            assertEquals("invalid_model_list", failure { AccessClient(config).listModels() }.code)
+        }
+        upstream.enqueue(mock("not-json"))
+        assertEquals("invalid_response", failure { AccessClient(config).listModels() }.code)
+    }
+
+    @Test fun modelCatalogIgnoresBrokenEntriesAndExtraProviderMetadata() = runBlocking {
+        upstream.enqueue(mock("""{"object":"list","data":[null,7,{"id":4},{"id":""},{"id":" valid-id ","context_window":32000},{"id":"valid-id"}]}"""))
+        assertEquals(listOf("valid-id"), AccessClient(config).listModels())
+    }
+
+    @Test fun modelCatalogErrorsAreSanitizedAndNotAutomaticallyRetried() {
+        for (status in listOf(401, 403, 404, 405, 429, 503)) {
+            upstream.enqueue(mock("private body with user-model-key computer-token", status))
+            val error = failure { AccessClient(config).listModels() }
+            assertEquals(if (status in setOf(404, 405)) "models_unsupported" else "http_$status", error.code)
+            assertFalse(error.message.orEmpty().contains("user-model-key"))
+            assertFalse(error.message.orEmpty().contains("computer-token"))
+            assertFalse(error.message.orEmpty().contains("private body"))
+            assertEquals("/v1/models", upstream.takeRequest().path)
+        }
+        assertEquals(6, upstream.requestCount); assertEquals(0, computer.requestCount)
+    }
+
+    @Test fun modelCatalogDoesNotFollowRedirectsWithProviderKey() {
+        upstream.enqueue(MockResponse().setResponseCode(302).addHeader("Location",
+            computer.url("/models").newBuilder().host("127.0.0.1").build()))
+        assertEquals("redirect", failure { AccessClient(config).listModels() }.code)
+        assertEquals(1, upstream.requestCount); assertEquals(0, computer.requestCount)
+    }
+
     @Test fun deepseekOfficialUsesDocumentedNonThinkingJsonRequest() {
         val body = AgentContract.completionPayload(config.copy(apiBaseUrl = "https://api.deepseek.com"), request, 512)
         assertEquals("disabled", body.getJSONObject("thinking").getString("type"))

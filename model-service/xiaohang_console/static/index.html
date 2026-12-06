@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小航 · 服务控制台</title><link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script></head>
+<body>
+<aside class="sidebar">
+  <div class="brand">小航<span>本机服务控制台</span></div>
+  <nav aria-label="控制台导航">
+    <button class="nav active" data-page="overview">服务概览</button>
+    <button class="nav" data-page="models">模型配置</button>
+    <button class="nav" data-page="devices">手机与运行环境</button>
+    <button class="nav" data-page="records">调用记录</button>
+  </nav>
+  <button id="exit" class="quit">退出控制台</button>
+  <img class="frieren" src="/assets/frieren-soft.png" alt="" aria-hidden="true">
+</aside>
+<main>
+<header><h1 id="page-title">服务概览</h1><label class="recording"><input id="recording" type="checkbox">录屏模式</label></header>
+<div id="notice" class="notice" role="status" hidden></div>
+<div id="job" class="job" role="status" hidden><span id="job-text"></span><button id="cancel-job">取消操作并停止 API</button></div>
+<section data-view="overview">
+  <div class="service-toolbar"><div><strong id="api-state">正在连接控制台…</strong><p id="api-address" class="muted">http://127.0.0.1:8765</p></div><div class="actions"><button class="primary" data-service="start">启动服务</button><button data-service="restart">重启</button><button data-service="stop">停止</button></div></div>
+  <div id="restart-hint" class="hint" hidden>配置已保存，重启 API 服务后生效。</div>
+  <div class="status-grid">
+    <article><span>DeepSeek</span><strong id="cloud-status">未检查</strong><small id="cloud-model">—</small><button data-test="cloud">测试连接</button></article>
+    <article><span>4B 代码审查</span><strong id="review-status">待部署</strong><small id="review-model">尚未配置</small><button data-test="review">测试连接</button></article>
+    <article><span>本次服务调用</span><strong id="quota">—</strong><small id="in-flight">服务尚未启动</small><button id="startup-log">启动日志</button></article>
+  </div>
+  <article class="panel"><div class="section-heading"><h2>完整流程测试</h2><span class="muted">分析 → 生成 → 审查 → 修改</span></div>
+    <p class="help">使用已保存且生效的配置发送真实请求，会消耗模型额度。成功返回后仍需核对代码。</p>
+    <div class="row"><label>接入方式<select id="flow-profile"><option value="cloud">云端协作 · DeepSeek</option><option value="hybrid">混合协作 · 4B 审查</option></select></label><label>语言<select id="flow-language"><option>Python</option><option>C</option></select></label></div>
+    <label>编程需求<textarea id="flow-requirement" rows="3" maxlength="8000">编写函数，返回整数列表的最大值。支持全负数，空列表需要明确处理。</textarea></label>
+    <div class="actions"><button id="run-workflow" class="primary">运行四阶段测试</button><span class="help">不会自动执行生成的代码</span></div>
+  </article>
+  <article id="result-panel" class="panel" hidden><div class="section-heading"><h2>本次操作结果</h2><button id="hide-result">收起</button></div><pre id="result"></pre></article>
+</section>
+<section data-view="models" hidden>
+ <form id="config-form" autocomplete="off">
+  <article class="panel"><h2>DeepSeek 官方接口</h2><p class="help">用于云端协作的所有阶段，以及混合协作中除审查之外的阶段。</p>
+    <label>接口基础地址<input id="api_base_url" type="url" required value="https://api.deepseek.com"></label>
+    <label>API Key <span id="api-key-status" class="muted"></span><input id="api_key" type="password" autocomplete="new-password" placeholder="输入新密钥；留空保留已保存的密钥"><span class="checkline"><input id="clear_api_key" type="checkbox">清除已保存密钥</span></label>
+    <div class="row"><label class="grow">模型 ID<input id="model_name" list="cloud-model-list" placeholder="从列表选择，或手动填写"><datalist id="cloud-model-list"></datalist></label><button type="button" data-models="cloud">获取模型列表</button></div>
+  </article>
+  <article class="panel"><h2>微调 4B · 仅代码审查</h2><p class="help">训练与部署完成后填写。留空时混合协作保持关闭，不会自动下载或启动模型。</p>
+    <label>推理服务基础地址<input id="review_api_base_url" placeholder="http://127.0.0.1:推理端口/v1"></label>
+    <label>推理服务密钥 <span id="review-key-status" class="muted"></span><input id="review_api_key" type="password" autocomplete="new-password" placeholder="可选；留空保留已保存的密钥"><span class="checkline"><input id="clear_review_api_key" type="checkbox">清除已保存密钥</span></label>
+    <div class="row"><label class="grow">模型 ID<input id="review_model_name" list="review-model-list" placeholder="与推理服务公布的型号一致"><datalist id="review-model-list"></datalist></label><button type="button" data-models="review">获取模型列表</button></div>
+    <label class="checkline"><input id="review_json_mode" type="checkbox">推理服务支持 JSON 输出参数</label>
+  </article>
+  <details class="panel"><summary>访问令牌与运行设置</summary>
+    <p class="help">首次保存会自动生成手机访问令牌。重新生成后，手机也需更新。</p>
+    <div class="actions"><button type="button" id="copy-token">复制服务访问令牌</button><label class="checkline"><input id="renew_service_token" type="checkbox">保存时重新生成令牌</label></div>
+    <div class="row"><label>请求超时 / 秒<input id="request_timeout_seconds" type="number" min="1" max="300" required></label><label>输出 token 上限<input id="max_output_tokens" type="number" min="64" max="8192" required></label></div>
+    <div class="row"><label>每次启动调用上限<input id="max_requests" type="number" min="1" required></label><label>同时调用数<input id="max_concurrent_requests" type="number" min="1" max="32" required></label></div>
+    <div class="row"><label>DeepSeek 思考模式<select id="thinking_mode"><option value="disabled">关闭（当前流程使用）</option><option value="enabled">开启</option><option value="omit">不发送此参数</option></select></label><label class="checkline"><input id="json_mode" type="checkbox">DeepSeek 使用 JSON 输出</label></div>
+    <label class="checkline"><input id="trust_env" type="checkbox">使用电脑系统代理环境变量</label>
+    <label class="checkline"><input id="runner_enabled" type="checkbox">允许手机请求 Docker 隔离执行</label>
+    <p class="help">超时建议不超过 90 秒。调用额度重启后重置；模型密钥只保存在本机 .env。</p>
+  </details>
+  <div class="actions sticky-actions"><button type="submit" class="primary">保存配置</button><span id="config-dirty" class="help">配置只在本机保存</span></div>
+ </form>
+</section>
+<section data-view="devices" hidden>
+  <article class="panel"><div class="section-heading"><h2>USB 手机</h2><button id="refresh-devices">检测设备</button></div>
+    <p class="help">手机开启 USB 调试并授权这台电脑。端口转发不要求手机和电脑处于同一 Wi-Fi。</p>
+    <label>已连接设备<select id="device-select"><option value="">尚未检测设备</option></select></label>
+    <div class="actions"><button data-device="connect" class="primary">连接手机服务</button><button data-device="disconnect">取消转发</button><button data-device="install">安装当前 APK</button><button data-device="open">打开 App</button></div>
+    <div class="connection-info"><span>手机端服务地址</span><code id="phone-url">http://127.0.0.1:8765</code><button id="copy-phone-url">复制地址</button><button id="copy-phone-token">复制访问令牌</button></div>
+    <p class="help">手机选择“云端协作”或“混合协作”，粘贴上面的地址和令牌。自主接入直接连接供应商，不经过本控制台。</p>
+    <button id="download-apk">下载当前 APK</button>
+  </article>
+  <details class="panel"><summary>网络监听（高级）</summary>
+    <p class="help">USB 连接无需修改。手机通过局域网或 Tailscale 远程连接时，当前 App 要求 HTTPS 网关地址；只填写电脑 IP 不够。本机的 HTTPS 网关可以直接转发到上方本机地址。</p>
+    <p class="help">只有网关在另一台机器时才需开启网络监听，并允许 Windows 防火墙访问此服务。本控制台不配置 HTTPS 证书或网关，始终只允许本机访问。</p>
+    <div class="actions"><label class="checkline"><input id="network-access" type="checkbox">允许外部网关访问 API</label><button id="save-network">保存网络设置</button></div>
+    <p id="network-addresses" class="help"></p>
+  </details>
+  <article class="panel"><div class="section-heading"><h2>Docker 运行环境</h2><strong id="docker-state">尚未检查</strong></div>
+    <p class="help">只有编译运行代码需要 Docker；模型调用不依赖它。首次准备镜像需要联网下载。</p>
+    <div class="actions"><button data-docker="check">检查环境</button><button data-docker="start">启动 Docker Desktop</button><button data-docker="build">准备运行镜像</button></div>
+  </article>
+  <article class="panel"><h2>验证代码运行</h2><p class="help">通过同一个 API 进入隔离容器，不在电脑宿主环境直接执行。</p>
+    <label>语言<select id="execute-language"><option>Python</option><option>C</option></select></label>
+    <label>代码<textarea id="execute-code" class="code" rows="5" maxlength="16000">print("Hello, Xiaohang!")</textarea></label>
+    <label>标准输入<textarea id="execute-stdin" rows="2" maxlength="8000"></textarea></label>
+    <button id="execute" class="primary">编译并运行</button>
+    <pre id="execution-output" hidden></pre>
+  </article>
+</section>
+<section data-view="records" hidden>
+  <div class="section-heading"><div><h2>最近调用</h2><p class="help">本次控制台会话最多保留 200 条，仅记录阶段与状态，不保存代码、提示词或密钥。</p></div><button id="clear-events">清空记录</button></div>
+  <div class="table-wrap"><table><thead><tr><th>时间</th><th>阶段</th><th>模式 / 模型</th><th>耗时</th><th>结果</th></tr></thead><tbody id="events"><tr><td colspan="5" class="empty">还没有调用。手机或控制台发起任务后会显示在这里。</td></tr></tbody></table></div>
+</section>
+<dialog id="log-dialog"><div class="section-heading"><h2>启动日志</h2><button id="close-log">关闭</button></div><pre id="log-text"></pre></dialog>
+</main>
+</body></html>

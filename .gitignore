@@ -38,6 +38,8 @@ venv/
 *.sqlite
 *.sqlite3
 logs/
+.console/
+.env-write-*
 *.log
 model-service/local_review/results/
 model-service/local_review/deployment.json

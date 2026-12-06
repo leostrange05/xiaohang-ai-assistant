@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -95,6 +96,11 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
     var base by remember { mutableStateOf(initial.apiBaseUrl) }
     var model by remember { mutableStateOf(initial.apiModel) }
     var key by remember { mutableStateOf(initial.apiKey) }
+    // Never reuse another endpoint/account's catalog; retain the editable model ID.
+    var availableModels by remember(base, key) { mutableStateOf(emptyList<String>()) }
+    var modelListMessage by remember(base, key) { mutableStateOf("") }
+    var modelListFailed by remember(base, key) { mutableStateOf(false) }
+    var loadingModels by remember { mutableStateOf(false) }
     var jsonMode by remember { mutableStateOf(initial.compatibleJsonMode) }
     var computer by remember { mutableStateOf(initial.computerBaseUrl) }
     var token by remember { mutableStateOf(initial.computerToken) }
@@ -112,6 +118,25 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { failed = true; status = e.message ?: "操作失败，请核对配置" }
             finally { working = false }
+        }
+    }
+    fun loadModels() {
+        if (working) return
+        val selected = snapshot()
+        working = true; loadingModels = true
+        availableModels = emptyList(); modelListFailed = false
+        modelListMessage = "正在获取模型列表…"
+        status = ""
+        scope.launch {
+            try {
+                availableModels = AccessClient(selected, JsonTransport(readTimeoutMillis = 15_000)).listModels()
+                modelListMessage = if (availableModels.isEmpty()) "接口未返回模型，仍可手动填写 ID。"
+                    else "已获取 ${availableModels.size} 个模型，点击模型框右侧箭头选择。"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                modelListFailed = true
+                modelListMessage = (e.message ?: "获取模型列表失败") + "；仍可手动填写模型 ID。"
+            } finally { loadingModels = false; working = false }
         }
     }
     Dialog(onDismissRequest = { if (!working) onDismiss() },
@@ -132,8 +157,18 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                 }
                 if (mode == AccessMode.CUSTOM) {
                     ConnectionField("接口基础地址", base, { base = it }, !working, uri = true)
-                    ConnectionField("模型 ID", model, { model = it }, !working)
                     ConnectionField("API Key", key, { key = it }, !working, secret = true)
+                    OutlinedButton(onClick = ::loadModels, enabled = !working && base.isNotBlank() && key.isNotBlank()) {
+                        if (loadingModels) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (loadingModels) "正在获取…" else "获取模型列表")
+                    }
+                    if (modelListMessage.isNotBlank()) Text(modelListMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (modelListFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    ModelSelector(model, { model = it }, availableModels, !working)
                     Row {
                         Checkbox(jsonMode, { jsonMode = it }, enabled = !working)
                         Text("兼容站点支持 JSON 输出（可选）", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
@@ -186,6 +221,44 @@ private fun AccessSettingsDialog(initial: AccessConfig, store: AccessStore, onDi
                         }
                     }) { Text("保存") }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelSelector(value: String, update: (String) -> Unit, models: List<String>, enabled: Boolean) {
+    var expanded by remember(models, enabled) { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val canExpand = enabled && models.isNotEmpty()
+    ExposedDropdownMenuBox(
+        expanded = expanded && canExpand,
+        onExpandedChange = { expanded = it && canExpand },
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { update(it); expanded = false },
+            label = { Text("模型 ID（可手动填写）") },
+            supportingText = { Text("选择支持对话的模型，也可直接输入 ID。") },
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable, canExpand),
+            enabled = enabled,
+            singleLine = true,
+            trailingIcon = if (models.isEmpty()) null else {
+                {
+                    ExposedDropdownMenuDefaults.TrailingIcon(
+                        expanded = expanded,
+                        modifier = Modifier.menuAnchor(MenuAnchorType.SecondaryEditable, canExpand),
+                    )
+                }
+            },
+        )
+        ExposedDropdownMenu(expanded = expanded && canExpand, onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp)) {
+            models.forEach { id ->
+                DropdownMenuItem(text = { Text(id) }, onClick = {
+                    update(id); expanded = false; focus.clearFocus()
+                })
             }
         }
     }

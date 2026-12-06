@@ -1,4 +1,5 @@
 import argparse
+import os
 
 import uvicorn
 
@@ -17,7 +18,12 @@ def main():
         and not settings.service_token.get_secret_value()
     ):
         parser.error("对外监听前请配置 XH_SERVICE_TOKEN；本机联调使用默认 127.0.0.1。")
-    uvicorn.run(create_app(settings), host=args.host, port=args.port)
+    app = create_app(settings, control_token=os.getenv("XH_CONSOLE_CONTROL_TOKEN", ""))
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=args.host, port=args.port, timeout_graceful_shutdown=20)
+    )
+    app.state.shutdown = lambda: setattr(server, "should_exit", True)
+    server.run()
 
 
 if __name__ == "__main__":

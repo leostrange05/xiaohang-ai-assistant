@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 
+from .activity import Activity
 from .agent_access import (
     AgentRequest,
     AgentResponse,
@@ -32,8 +33,17 @@ def create_app(
     settings: Settings | None = None,
     provider: Provider | None = None,
     review_provider: Provider | None = None,
+    control_token: str = "",
 ) -> FastAPI:
     config = settings or Settings()
+    activity = Activity(
+        (
+            config.api_key.get_secret_value(),
+            config.review_api_key.get_secret_value(),
+            config.service_token.get_secret_value(),
+            control_token,
+        )
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -81,6 +91,44 @@ def create_app(
             or not secrets.compare_digest(credentials.credentials.encode(), expected.encode())
         ):
             raise ServiceError("unauthorized", "缺少或错误的服务访问令牌。", 401)
+
+    async def authorize_control(request: Request):
+        supplied = request.headers.get("X-Local-Control", "")
+        if not control_token or not secrets.compare_digest(
+            supplied.encode(), control_token.encode()
+        ):
+            raise ServiceError("not_found", "接口不存在。", 404)
+
+    @app.get("/_local/state", dependencies=[Depends(authorize_control)], include_in_schema=False)
+    async def local_state(request: Request):
+        service = request.app.state.service
+        return {
+            "application": "xiaohang-api",
+            "events": activity.snapshot(),
+            "attempts": service.attempts,
+            "max_requests": config.max_requests,
+            "in_flight": service.in_flight,
+            "capabilities": capabilities(config),
+        }
+
+    @app.delete(
+        "/_local/events", dependencies=[Depends(authorize_control)], include_in_schema=False
+    )
+    async def clear_events():
+        activity.rows.clear()
+        return {"success": True}
+
+    @app.post(
+        "/_local/shutdown", dependencies=[Depends(authorize_control)], include_in_schema=False
+    )
+    async def local_shutdown():
+        import asyncio
+
+        shutdown = getattr(app.state, "shutdown", None)
+        if shutdown is None:
+            raise ServiceError("shutdown_unavailable", "当前运行方式不支持控制台关闭。", 409)
+        asyncio.get_running_loop().call_later(0.1, shutdown)
+        return {"success": True}
 
     @app.middleware("http")
     async def identify_request(request: Request, call_next):
@@ -135,7 +183,13 @@ def create_app(
         dependencies=[Depends(authorize)],
     )
     async def generate(body: GenerateRequest, request: Request):
-        return await request.app.state.service.generate(body, request.state.request_id)
+        return await activity.track(
+            request.state.request_id,
+            body.role,
+            "legacy",
+            body.language,
+            lambda: request.app.state.service.generate(body, request.state.request_id),
+        )
 
     @app.post(
         "/v1/debug",
@@ -144,7 +198,13 @@ def create_app(
         dependencies=[Depends(authorize)],
     )
     async def debug(body: DebugRequest, request: Request):
-        return await request.app.state.service.debug(body, request.state.request_id)
+        return await activity.track(
+            request.state.request_id,
+            "debugger",
+            "legacy",
+            body.language,
+            lambda: request.app.state.service.debug(body, request.state.request_id),
+        )
 
     @app.get("/v1/capabilities", dependencies=[Depends(authorize)])
     async def access_capabilities():
@@ -152,23 +212,36 @@ def create_app(
 
     @app.post("/v1/agent", response_model=AgentResponse, dependencies=[Depends(authorize)])
     async def agent(body: AgentRequest, request: Request):
-        return await agent_result(
-            body,
+        return await activity.track(
             request.state.request_id,
-            config,
-            request.app.state.service,
-            request.app.state.review_provider,
+            body.role,
+            body.profile,
+            body.language,
+            lambda: agent_result(
+                body,
+                request.state.request_id,
+                config,
+                request.app.state.service,
+                request.app.state.review_provider,
+            ),
         )
 
     @app.post("/v1/execute", dependencies=[Depends(authorize)])
-    async def execute(body: ExecuteRequest):
-        if not config.service_token.get_secret_value():
-            raise ServiceError("runner_token_required", "运行代码需要配置独立服务令牌。", 503)
-        if not config.runner_enabled:
-            raise ServiceError("runner_disabled", "电脑隔离执行尚未启用；模型调用不受影响。", 503)
-        try:
-            return await run_in_threadpool(course_service.run_code, body.model_dump())
-        except course_service.ExecutionError as exc:
-            raise ServiceError("execution_failed", str(exc), exc.status) from exc
+    async def execute(body: ExecuteRequest, request: Request):
+        async def operation():
+            if not config.service_token.get_secret_value():
+                raise ServiceError("runner_token_required", "运行代码需要配置独立服务令牌。", 503)
+            if not config.runner_enabled:
+                raise ServiceError(
+                    "runner_disabled", "电脑隔离执行尚未启用；模型调用不受影响。", 503
+                )
+            try:
+                return await run_in_threadpool(course_service.run_code, body.model_dump())
+            except course_service.ExecutionError as exc:
+                raise ServiceError("execution_failed", str(exc), exc.status) from exc
+
+        return await activity.track(
+            request.state.request_id, "execute", "sandbox", body.language, operation
+        )
 
     return app
