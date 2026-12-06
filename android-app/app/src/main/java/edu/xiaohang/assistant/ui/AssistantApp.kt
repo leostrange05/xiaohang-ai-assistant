@@ -16,11 +16,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,8 +83,15 @@ fun AssistantApp(model: AssistantViewModel = viewModel()) {
         },
     ) { padding ->
         key(page) {
+            val scroll = rememberScrollState()
+            if (page == Page.DEBUG) {
+                LaunchedEffect(model.debugConversation.size, model.debugConversation.lastOrNull()?.status) {
+                    withFrameNanos { }
+                    scroll.animateScrollTo(scroll.maxValue)
+                }
+            }
             Column(
-                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 when (page) {

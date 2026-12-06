@@ -9,6 +9,13 @@ import edu.xiaohang.assistant.workflow.TaskInput
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class DebugTurn(
+    val feedback: String,
+    val answer: String,
+    val status: String,
+    val createdAt: Long,
+)
+
 data class TaskRecord(
     val id: String,
     val input: TaskInput,
@@ -18,6 +25,7 @@ data class TaskRecord(
     val debugHistory: String,
     val rememberContext: Boolean,
     val updated: Long,
+    val debugConversation: List<DebugTurn> = emptyList(),
 )
 
 class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 1) {
@@ -38,6 +46,12 @@ class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 
                 .put("subtitle", s.subtitle).put("roleCode", s.roleCode).put("status", s.status).put("raw", s.raw))
         }
         json.put("stages", stages)
+        val conversation = JSONArray()
+        task.debugConversation.forEach { turn ->
+            conversation.put(JSONObject().put("feedback", turn.feedback).put("answer", turn.answer)
+                .put("status", turn.status).put("createdAt", turn.createdAt))
+        }
+        json.put("debugConversation", conversation)
         writableDatabase.insertWithOnConflict("tasks", null, ContentValues().apply {
             put("id", task.id); put("payload", json.toString()); put("updated", task.updated)
         }, SQLiteDatabase.CONFLICT_REPLACE)
@@ -57,7 +71,26 @@ class TaskStore(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 
                         val status = s.optString("status")
                         StageResult(s.optString("title"), if (status == "running") "上次任务中断，请重试" else s.optString("content"), s.optString("role"), s.optString("subtitle"), s.optString("roleCode"), if (status == "running") "failed" else status, s.optString("raw"))
                     }
-                    items.add(TaskRecord(c.getString(0), input, stages, json.optString("feedback"), json.optString("debugResult"), json.optString("debugHistory", "[]"), json.optBoolean("rememberContext", true), c.getLong(2)))
+                    val updated = c.getLong(2)
+                    val conversation = if (json.has("debugConversation")) {
+                        val turns = json.optJSONArray("debugConversation") ?: JSONArray()
+                        (0 until turns.length()).mapNotNull { i ->
+                            val t = turns.optJSONObject(i) ?: return@mapNotNull null
+                            val status = t.optString("status", "succeeded")
+                            DebugTurn(t.optString("feedback"), if (status == "running") "上次请求中断，请重新提交。" else t.optString("answer"),
+                                if (status == "running") "failed" else status, t.optLong("createdAt", updated))
+                        }
+                    } else {
+                        // Older records stored only the recent model context, without timestamps.
+                        val history = try { JSONArray(json.optString("debugHistory", "[]")) } catch (_: Exception) { JSONArray() }
+                        val turns = (0 until history.length()).mapNotNull { i ->
+                            val t = history.optJSONObject(i) ?: return@mapNotNull null
+                            DebugTurn(t.optString("feedback"), t.optString("answer"), "succeeded", 0L)
+                        }
+                        if (turns.isEmpty() && json.optString("debugResult").isNotBlank())
+                            listOf(DebugTurn(json.optString("feedback"), json.optString("debugResult"), "succeeded", 0L)) else turns
+                    }
+                    items.add(TaskRecord(c.getString(0), input, stages, json.optString("feedback"), json.optString("debugResult"), json.optString("debugHistory", "[]"), json.optBoolean("rememberContext", true), updated, conversation))
                 } catch (_: Exception) { /* Skip corrupt rows without crashing the rest of the history. */ }
             }
         }
