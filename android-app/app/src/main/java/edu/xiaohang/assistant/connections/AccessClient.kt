@@ -179,9 +179,20 @@ class AccessClient(private val config: AccessConfig, private val http: JsonTrans
             payload, computer = true, certificatePin = config.computerFingerprint)
         if (body.opt("success") != true) throw AccessFailure("execution_failed", "电脑未能返回运行结果")
         val limits = body.optJSONObject("limits")
+        val limitDescription = buildList {
+            fun value(name: String): Number? = (limits?.opt(name) as? Number)?.takeIf {
+                it.toDouble().isFinite() && it.toDouble() >= 0
+            }
+            value("timeout_seconds")?.let { add("时间上限 $it 秒") }
+            value("memory_mb")?.let { add("内存上限 $it MB") }
+            value("cpu")?.let { add("CPU 上限 $it 核") }
+            value("pids")?.let { add("进程及线程数上限 $it") }
+            value("output_bytes_per_stream")?.let { add("每路输出上限 $it 字节") }
+            if (limits?.optString("network") == "none") add("网络关闭")
+        }.joinToString(" · ").ifEmpty { "未提供运行限制" }
         return ExecutionResult(body.optString("status"), body.optString("stdout"), body.optString("stderr"),
             if (body.isNull("exit_code")) null else body.getInt("exit_code"),
-            if (limits == null) "" else "时间 ${limits.optInt("timeout_seconds")} 秒 · 内存 ${limits.optInt("memory_mb")} MB · 网络关闭")
+            limitDescription)
     }
 }
 

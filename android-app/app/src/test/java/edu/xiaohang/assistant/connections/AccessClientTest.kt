@@ -270,9 +270,17 @@ class AccessClientTest {
 
     @Test fun legacyRunnerStillWorksWithoutModelConfiguration() = runBlocking {
         computer.enqueue(mock("""{"success":true,"status":"finished","stdout":"1\n","stderr":"","exit_code":0,"limits":{"network":"none"}}"""))
-        assertEquals(0, AccessClient(config.copy(mode = AccessMode.CLOUD, apiKey = "", apiModel = "")).execute("Python", "print(1)", "").exitCode)
+        val result = AccessClient(config.copy(mode = AccessMode.CLOUD, apiKey = "", apiModel = "")).execute("Python", "print(1)", "")
+        assertEquals(0, result.exitCode)
+        assertEquals("网络关闭", result.limits)
         assertEquals(0, upstream.requestCount)
         assertEquals("/v1/execute", computer.takeRequest().path)
+    }
+
+    @Test fun computerRunnerShowsActualResourceLimits() = runBlocking {
+        computer.enqueue(mock("""{"success":true,"status":"finished","stdout":"1\n","stderr":"","exit_code":0,"limits":{"timeout_seconds":12,"memory_mb":256,"cpu":0.75,"pids":20,"output_bytes_per_stream":4096,"network":"none"}}"""))
+        val result = AccessClient(config.copy(mode = AccessMode.CLOUD)).execute("C", "int main(){return 0;}", "")
+        assertEquals("时间上限 12 秒 · 内存上限 256 MB · CPU 上限 0.75 核 · 进程及线程数上限 20 · 每路输出上限 4096 字节 · 网络关闭", result.limits)
     }
 
     @Test fun pythonFallbackSendsCodeAndInputToComputerRunner() = runBlocking {
