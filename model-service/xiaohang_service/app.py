@@ -311,8 +311,12 @@ def create_app(
             if request.state.device:
                 devices.reserve(request.state.device_token, body.policy_version)
             try:
+                options = (
+                    {"docker_distribution": config.docker_wsl_distribution}
+                    if config.docker_wsl_distribution else {}
+                )
                 return await run_in_threadpool(
-                    course_service.run_code, body.model_dump(exclude={"policy_version"})
+                    course_service.run_code, body.model_dump(exclude={"policy_version"}), **options
                 )
             except course_service.ExecutionError as exc:
                 raise ServiceError("execution_failed", str(exc), exc.status) from exc

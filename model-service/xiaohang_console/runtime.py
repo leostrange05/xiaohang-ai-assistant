@@ -18,6 +18,7 @@ import httpx
 import qrcode
 import qrcode.image.svg
 
+from sandbox import docker_command
 from xiaohang_service.agent_access import capabilities
 from xiaohang_service.devices import DeviceStore
 
@@ -718,12 +719,15 @@ class Runtime:
 
     async def check_docker(self):
         self.docker = {"checked": True, "engine": False, "image": False}
-        exe = self.docker_exe()
-        code, _ = await command([exe, "info", "--format", "{{.ServerVersion}}"], timeout=6)
+        code, _ = await command(
+            self.docker_args("info", "--format", "{{.ServerVersion}}"), timeout=15
+        )
         if code:
             return {"message": "Docker 引擎未就绪，请启动 Docker Desktop。", **self.docker}
         self.docker["engine"] = True
-        code, _ = await command([exe, "image", "inspect", "xiaohang-runner:local"], timeout=6)
+        code, _ = await command(
+            self.docker_args("image", "inspect", "xiaohang-runner:local"), timeout=15
+        )
         self.docker["image"] = code == 0
         return {
             "message": "Docker 和运行镜像已就绪。"
@@ -742,14 +746,25 @@ class Runtime:
         return {"message": "已请求启动 Docker Desktop，稍后点击检查环境。"}
 
     async def build_runner(self):
+        target = (
+            "runner" if os.name == "nt" and self.store.load().docker_wsl_distribution
+            else str(self.root / "runner")
+        )
         code, out = await command(
-            [self.docker_exe(), "build", "-t", "xiaohang-runner:local", str(self.root / "runner")],
+            self.docker_args("build", "-t", "xiaohang-runner:local", target),
             timeout=900,
             cwd=self.root,
         )
         if code:
             raise ConsoleError("构建运行镜像失败：" + out[-1500:])
         return await self.check_docker()
+
+    def docker_args(self, *arguments):
+        return docker_command(
+            *arguments,
+            distribution=self.store.load().docker_wsl_distribution,
+            executable=self.docker_exe(),
+        )
 
     async def execute(self, body):
         self.require_api()

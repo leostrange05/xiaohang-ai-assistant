@@ -62,6 +62,7 @@ def settings(**overrides):
         service_token="team-token",
         review_api_base_url="http://127.0.0.1:18081/v1",
         review_model_name="qwen4b-fixture",
+        docker_wsl_distribution="",
     )
     values.update(overrides)
     return Settings(_env_file=None, **values)

@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     review_api_key: SecretStr = SecretStr("")
     review_json_mode: bool = False
     runner_enabled: bool = False
+    # Optional Windows CLI workaround; the distro must use Docker Desktop integration.
+    docker_wsl_distribution: str = Field(
+        default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99})?$"
+    )
 
     @model_validator(mode="after")
     def validate_upstream(self):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import time
@@ -12,6 +13,8 @@ MAX_CODE = 16_000
 MAX_STDIN = 8_000
 MAX_OUTPUT = 32_768
 TIMEOUT_SECONDS = 10
+DOCKER_CHECK_TIMEOUT_SECONDS = 15
+PROCESS_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 _slots = threading.BoundedSemaphore(2)
 
 
@@ -21,7 +24,15 @@ class ExecutionError(Exception):
         self.status = status
 
 
-def run_code(body: dict) -> dict:
+def docker_command(*arguments, distribution=None, executable="docker"):
+    if distribution is None:
+        distribution = os.environ.get("XH_DOCKER_WSL_DISTRIBUTION", "")
+    if os.name == "nt" and distribution:
+        return ["wsl.exe", "--distribution", distribution, "--exec", "docker", *arguments]
+    return [executable, *arguments]
+
+
+def run_code(body: dict, *, docker_distribution=None) -> dict:
     language, code, stdin = body.get("language"), body.get("code"), body.get("stdin", "")
     if not isinstance(language, str) or language not in {"C", "Python"} or not isinstance(code, str) or not code.strip() or not isinstance(stdin, str):
         raise ExecutionError("请选择 C 或 Python，并填写代码")
@@ -30,24 +41,36 @@ def run_code(body: dict) -> dict:
     if not _slots.acquire(blocking=False):
         raise ExecutionError("执行环境繁忙，请稍后重试", 429)
     name = "xiaohang-" + uuid.uuid4().hex
-    command = [
-        "docker", "run", "--rm", "-i", "--name", name, "--pull=never", "--network=none",
+    command = docker_command(
+        "run", "--rm", "-i", "--name", name, "--pull=never", "--network=none",
         "--memory=192m", "--memory-swap=192m", "--cpus=0.5", "--pids-limit=32",
         "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=32m,mode=1777",
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
         "--ulimit", "nofile=64:64", "--ulimit", "fsize=4194304:4194304",
-        "--log-driver=none", IMAGE,
-    ]
+        "--log-driver=none", IMAGE, distribution=docker_distribution,
+    )
     proc = None
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     limit_hit = threading.Event()
     try:
         try:
-            available = subprocess.run(["docker", "image", "inspect", IMAGE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+            available = subprocess.run(
+                docker_command("image", "inspect", IMAGE, distribution=docker_distribution),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=DOCKER_CHECK_TIMEOUT_SECONDS,
+                check=False,
+                creationflags=PROCESS_FLAGS,
+            )
             if available.returncode != 0:
                 raise ExecutionError("隔离环境不可用：请启动 Docker 并构建 xiaohang-runner:local 镜像", 503)
-            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        except (OSError, subprocess.TimeoutExpired):
+            proc = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                creationflags=PROCESS_FLAGS,
+            )
+        except subprocess.TimeoutExpired:
+            raise ExecutionError("Docker 响应超时，请稍后重试或在控制台检查运行环境", 503) from None
+        except OSError:
             raise ExecutionError("Docker 不可用，请先启动引擎并准备隔离镜像", 503) from None
 
         def read_stream(stream, target):
@@ -78,7 +101,11 @@ def run_code(body: dict) -> dict:
             if limit_hit.is_set() or time.monotonic() >= deadline:
                 timed_out = not limit_hit.is_set()
                 try:
-                    subprocess.run(["docker", "kill", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
+                    subprocess.run(
+                        docker_command("kill", name, distribution=docker_distribution),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=3, check=False, creationflags=PROCESS_FLAGS,
+                    )
                 except (OSError, subprocess.TimeoutExpired):
                     pass
                 proc.kill()
