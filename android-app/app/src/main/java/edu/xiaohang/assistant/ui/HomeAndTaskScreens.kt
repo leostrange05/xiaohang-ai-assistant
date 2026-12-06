@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -51,7 +52,7 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF2A4AAC)),
         ) { Text("开始新任务  →", fontWeight = FontWeight.Bold) }
     }
-    InfoNotice("提交任务需要连接模型服务。Python 可在本机隔离运行，C 运行需要电脑服务和 Docker。")
+    InfoNotice("提交任务需要连接模型服务。Python 优先本机隔离运行，不兼容时可回退电脑；C 需要电脑服务和 Docker。")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         SectionHeading("从课程练习开始", "选择一个示例，内容可在提交前编辑")
     }
@@ -68,6 +69,7 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(exercise.title, fontWeight = FontWeight.Bold, color = Ink)
                     Text(exercise.topic, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (exercise.example.isNotBlank()) Text(exercise.example, color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = { onTemplate(exercise.id) }) { Text("试试看 ›") }
             }
@@ -86,7 +88,8 @@ fun HomeScreen(onNew: () -> Unit, onTemplate: (String) -> Unit, onHistory: () ->
 
 @Composable
 fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit, onResume: () -> Unit) {
-    var showExtra by rememberSaveable { mutableStateOf(false) }
+    var showExtra by rememberSaveable { mutableStateOf(model.examples.isNotBlank()) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     PageHeader("新建编程任务", "把问题说清楚，后续就能更有针对性地分析。", onBack)
     InfoNotice("任务内容将发送至所配置的模型服务，请勿填写密钥等敏感信息。")
     SectionHeading("选择编程语言", "首版面向本科 C 语言与 Python 课程")
@@ -101,10 +104,7 @@ fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit,
         label = "编程需求 *", placeholder = "例如：用数组存放一组整数，求出最大值", lines = 4, enabled = !model.busy,
     )
     SectionHeading("补充信息", "已有代码和约束可以帮助后续分析")
-    StudyField(
-        value = model.existingCode, onValueChange = { model.existingCode = it },
-        label = "已有代码（选填）", placeholder = "粘贴你正在编写的代码", lines = 4, enabled = !model.busy,
-    )
+    CodeEditor(model.existingCode, { model.existingCode = it }, model.language, "已有代码（选填）", !model.busy && !model.actionBusy, lines = 4)
     StudyField(
         value = model.constraints, onValueChange = { model.constraints = it },
         label = "课程要求或限制（选填）", placeholder = "例如：不使用全局变量", lines = 2, enabled = !model.busy,
@@ -123,6 +123,12 @@ fun TaskScreen(model: AssistantViewModel, onBack: () -> Unit, onRun: () -> Unit,
     PrimaryAction(if (model.busy) "任务进行中…" else "开始分析  →", onClick = onRun, enabled = !model.busy && !model.actionBusy)
     if (model.results.isNotEmpty()) SecondaryAction("继续查看当前任务", onClick = onResume)
     Text("生成内容需自行检查；应用不会自动执行代码。", style = MaterialTheme.typography.bodySmall, color = Muted)
+    Text("当前表单自动保存在本机；关闭应用后可继续编辑。", style = MaterialTheme.typography.bodySmall, color = Muted)
+    TextButton(onClick = { confirmClear = true }, enabled = !model.busy && !model.actionBusy && model.hasDraft()) { Text("清空任务草稿") }
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("清空任务草稿？") },
+        text = { Text("将清空当前表单，不会删除已保存的历史任务。") },
+        confirmButton = { TextButton(onClick = { model.clearTaskDraft(); confirmClear = false }) { Text("清空") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } })
 }
 
 @Composable

@@ -21,21 +21,22 @@ import edu.xiaohang.assistant.python.PythonLimits
 
 @Composable
 fun PythonExecutionSettings(model: AssistantViewModel, enabled: Boolean) {
-    Column {
-        Text("Python 运行位置", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !model.pythonRunsOnComputer, enabled = enabled,
-                onClick = { model.savePythonExecutionTarget(false) }, label = { Text("手机本地") })
-            FilterChip(selected = model.pythonRunsOnComputer, enabled = enabled,
-                onClick = { model.savePythonExecutionTarget(true) }, label = { Text("电脑 Docker") })
-        }
-        if (model.pythonRunsOnComputer) {
-            Text("运行时会将代码和标准输入发送到已绑定的电脑，由 Docker 隔离执行。",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
-        } else {
-            PythonLimitsSetting(model, enabled)
-        }
+    Text("Python 运行位置", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !model.pythonRunsOnComputer, enabled = enabled,
+            onClick = { model.savePythonExecutionTarget(false) }, label = { Text("手机本地优先") })
+        FilterChip(selected = model.pythonRunsOnComputer, enabled = enabled,
+            onClick = { model.savePythonExecutionTarget(true) }, label = { Text("电脑 Docker") })
     }
+    val issue = model.pythonLocalIssue
+    InfoNotice(if (model.pythonRunsOnComputer)
+        "已选择电脑运行：代码和输入将发送到已绑定的电脑，由电脑隔离运行并使用电脑端限制和 Python 版本。请开启电脑服务和 Docker。"
+    else if (issue == null)
+        "已通过本机隔离条件检查。首次初始化若失败，将代码和输入发送到已绑定的电脑隔离运行，使用电脑端限制和 Python 版本。"
+    else "$issue。运行 Python 将发送代码和输入到已绑定的电脑，由电脑隔离运行并使用电脑端限制和 Python 版本；请先开启电脑服务和 Docker。")
+    Text(model.pythonPlatformDescription, color = Muted, style = MaterialTheme.typography.bodySmall)
+    if (!model.pythonRunsOnComputer && issue != null) TextButton(onClick = model::refreshPythonSupport, enabled = enabled) { Text("重新检测本机运行条件") }
+    if (!model.pythonRunsOnComputer) PythonLimitsSetting(model, enabled)
 }
 
 @Composable

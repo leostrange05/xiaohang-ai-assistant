@@ -105,7 +105,7 @@ private fun stageCode(model: AssistantViewModel, role: String): String = try {
 fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, String, ExecutionResult?, String, String?) -> Unit) {
     PageHeader("代码与讲解", "查看模型生成的代码、解释和修改结果。", onBack)
     val input = model.submittedInput ?: return
-    InfoNotice("模型内容可能有误。点击运行后，代码才会提交到所选的执行环境。")
+    InfoNotice("模型内容可能有误；代码仅在你主动点击后才会运行。Python 支持本机或电脑运行；C 使用电脑服务。")
     val explanation = model.results.firstOrNull { it.roleCode == "generator" && it.status == "succeeded" }?.content
     if (!explanation.isNullOrBlank()) StudyCard {
         Tag(if (input.existingCode.isNotBlank()) "原始代码 → 生成版" else "生成思路", background = TealSoft, foreground = Teal)
@@ -151,15 +151,16 @@ fun CodeScreen(model: AssistantViewModel, onBack: () -> Unit, onDebug: (String, 
             TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("复制代码", color = Color(0xFFBFD0FF)) }
         } else Text("代码已折叠，点击“展开”查看。", color = Color(0xFFB4C6E6), style = MaterialTheme.typography.bodySmall)
     }
-    val isPython = input.language.equals("Python", ignoreCase = true)
-    SectionHeading("隔离编译与运行", if (isPython) "可选择手机本地运行或电脑 Docker" else "C 需要已绑定的电脑开启 Docker 隔离执行")
-    if (isPython) PythonExecutionSettings(model, !model.actionBusy)
+    SectionHeading("隔离编译与运行", if (input.language.equals("Python", ignoreCase = true)) "Python 按当前设置和兼容情况运行" else "C 需服务端启动 Docker 并准备隔离镜像")
+    if (input.language.equals("Python", ignoreCase = true)) PythonExecutionSettings(model, !model.actionBusy)
     StudyField(value = model.executionStdin, onValueChange = { model.executionStdin = it; model.clearExecutionResult() }, label = "标准输入（选填）", placeholder = "为示例程序提供输入", lines = 2, enabled = !model.actionBusy)
+    Text("标准输入请在运行前一次填好；运行中不能交互输入。", color = Muted, style = MaterialTheme.typography.bodySmall)
     var compare by rememberSaveable { mutableStateOf(false) }
     var expected by rememberSaveable { mutableStateOf("") }
     ExpectedOutputInput(!model.actionBusy, compare, { compare = it }, expected, { expected = it })
     Text("边界测试：尝试空输入、单个元素、负数或无效数据。", color = Muted, style = MaterialTheme.typography.bodySmall)
     SecondaryAction(if (model.actionBusy) "正在处理…" else "在隔离环境运行当前代码", onClick = { model.executeCode(code) }, enabled = !model.busy && !model.actionBusy && code.isNotBlank())
+    if (model.runningExecution != null) SecondaryAction(if (model.stoppingExecution) "正在停止…" else if (model.executionLocation == "remote") "停止等待电脑结果" else "停止运行", onClick = model::stopExecution, enabled = !model.stoppingExecution)
     model.executionResult?.takeIf { model.executedCode == code && model.executedStdin == model.executionStdin }?.let { result ->
         ExecutionResultCard(result, compare, expected)
         SecondaryAction("带入运行结果并调试", onClick = { onDebug(code, codeLabel, result, model.executionStdin, if (compare) expected else null) }, enabled = !model.busy && !model.actionBusy)

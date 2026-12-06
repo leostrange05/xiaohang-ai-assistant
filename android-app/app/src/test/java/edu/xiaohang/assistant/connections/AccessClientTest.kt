@@ -1,6 +1,7 @@
 package edu.xiaohang.assistant.connections
 
 import edu.xiaohang.assistant.network.ModelRequest
+import edu.xiaohang.assistant.python.runPythonWithFallback
 import edu.xiaohang.assistant.workflow.RealWorkflow
 import edu.xiaohang.assistant.workflow.TaskInput
 import edu.xiaohang.assistant.workflow.emptyStages
@@ -272,6 +273,22 @@ class AccessClientTest {
         assertEquals(0, AccessClient(config.copy(mode = AccessMode.CLOUD, apiKey = "", apiModel = "")).execute("Python", "print(1)", "").exitCode)
         assertEquals(0, upstream.requestCount)
         assertEquals("/v1/execute", computer.takeRequest().path)
+    }
+
+    @Test fun pythonFallbackSendsCodeAndInputToComputerRunner() = runBlocking {
+        computer.enqueue(mock("""{"success":true,"status":"finished","stdout":"42\n","stderr":"","exit_code":0,"limits":{"network":"none"}}"""))
+        val client = AccessClient(config.copy(mode = AccessMode.CLOUD, apiKey = "", apiModel = ""))
+        val result = runPythonWithFallback("设备不兼容", { throw AssertionError("local must not run") }, {},
+            { client.execute("Python", "print(input())", "42") })
+        val sent = computer.takeRequest()
+        val body = JSONObject(sent.body.readUtf8())
+        assertEquals("/v1/execute", sent.path)
+        assertEquals("Python", body.getString("language"))
+        assertEquals("print(input())", body.getString("code"))
+        assertEquals("42", body.getString("stdin"))
+        assertEquals("42\n", result.stdout)
+        assertTrue(result.limits.contains("电脑隔离运行"))
+        assertEquals(0, upstream.requestCount)
     }
 
     @Test fun unpairedPhoneDoesNotTryLegacyComputerAddressForExecution() {

@@ -10,18 +10,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import edu.xiaohang.assistant.data.TaskRecord
 import org.json.JSONObject
@@ -49,19 +45,17 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit, onDebug: (St
     var selectedRecord by remember { mutableStateOf<TaskRecord?>(null) }
     var pendingImport by remember { mutableStateOf<Pair<TaskRecord, CodeVersion>?>(null) }
     var confirmDebug by remember { mutableStateOf(false) }
-    var compare by rememberSaveable { mutableStateOf(false) }
-    var expected by rememberSaveable { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
     var importMessage by remember { mutableStateOf("") }
     val editable = !model.actionBusy
     val canRun = !model.busy && !model.actionBusy
     fun importCode(record: TaskRecord, version: CodeVersion) {
         model.importRunnerCode(record.input.language, version.code)
-        expected = ""; compare = false
         importMessage = "已导入${record.input.language}的${version.label}，可继续编辑或运行。"
     }
 
     PageHeader("编译与运行", "粘贴代码，或从本机历史任务导入。")
-    InfoNotice("Python 可在手机本地离线运行，也可使用电脑 Docker。使用电脑运行 Python 或 C，需要先扫码绑定并开启 Docker 运行服务。")
+    InfoNotice("Python 支持本机或电脑隔离运行；C 需绑定电脑并开启 Docker。代码和输入仅在你点击运行后提交到所用的执行环境。")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("C", "Python").forEach { language ->
             FilterChip(selected = model.runnerLanguage == language, onClick = {
@@ -70,38 +64,37 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit, onDebug: (St
         }
     }
     if (model.runnerLanguage.equals("Python", ignoreCase = true)) PythonExecutionSettings(model, editable)
-    OutlinedTextField(
-        value = model.runnerCode,
-        onValueChange = { model.runnerCode = it; model.clearRunnerResult(); importMessage = "" },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text("代码") },
-        placeholder = { Text("在此输入或粘贴代码") },
-        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-        minLines = 8,
-        maxLines = 16,
-        enabled = editable,
-    )
+    CodeEditor(model.runnerCode, { model.runnerCode = it; model.clearRunnerResult(); importMessage = "" },
+        model.runnerLanguage, "代码", editable)
     SecondaryAction("从历史任务导入", onClick = { model.refreshHistory(); showHistory = true }, enabled = editable)
     if (importMessage.isNotEmpty()) Text(importMessage, color = Teal, style = MaterialTheme.typography.bodySmall)
     if (model.busy) Text("模型任务正在进行，仍可编辑或导入代码；任务结束后可运行。", color = Muted, style = MaterialTheme.typography.bodySmall)
-    else if (model.actionBusy) Text("正在处理其他操作，请稍候。", color = Muted, style = MaterialTheme.typography.bodySmall)
+    else if (model.actionBusy) Text(if (model.executionLocation == "local") "正在初始化或运行本机 Python…" else "正在等待电脑或其他操作…", color = Muted, style = MaterialTheme.typography.bodySmall)
     StudyField(value = model.runnerStdin, onValueChange = { model.runnerStdin = it; model.clearRunnerResult() }, label = "标准输入（选填）", placeholder = "输入程序运行时需要的数据", lines = 2, enabled = editable)
-    ExpectedOutputInput(editable, compare, { compare = it }, expected, { expected = it })
+    Text("标准输入请在运行前一次填好；运行中不能交互输入。", color = Muted, style = MaterialTheme.typography.bodySmall)
+    ExpectedOutputInput(editable, model.runnerCompare, { model.runnerCompare = it }, model.runnerExpected, { model.runnerExpected = it })
     Text("建议尝试空输入、单个元素、负数或非法数据。", color = Muted, style = MaterialTheme.typography.bodySmall)
     PrimaryAction(if (model.actionBusy) "正在处理…" else "编译并运行", onClick = model::runStandaloneCode, enabled = canRun)
+    if (model.runningExecution != null) SecondaryAction(if (model.stoppingExecution) "正在停止…" else if (model.executionLocation == "remote") "停止等待电脑结果" else "停止运行", onClick = model::stopExecution, enabled = !model.stoppingExecution)
     model.runnerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     model.runnerResult?.let { result ->
-        ExecutionResultCard(result, compare, expected)
+        ExecutionResultCard(result, model.runnerCompare, model.runnerExpected)
         SecondaryAction("带入结果发起调试", onClick = { confirmDebug = true }, enabled = canRun)
     }
     TextButton(onClick = onSettings) { Text("扫码绑定电脑 / 检查连接 ›") }
-    Text("当前编辑内容仅保留在本次应用会话中；导入或修改不会更改历史任务。", color = Muted, style = MaterialTheme.typography.bodySmall)
+    Text("代码、输入与预期输出自动保存在本机；导入或修改不会更改历史任务。", color = Muted, style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = { confirmClear = true }, enabled = editable && (model.runnerCode.isNotEmpty() || model.runnerStdin.isNotEmpty() || model.runnerExpected.isNotEmpty())) { Text("清空运行草稿") }
+
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("清空运行草稿？") },
+        text = { Text("将清空本机保存的代码、输入和预期输出，不会删除历史任务。") },
+        confirmButton = { TextButton(onClick = { model.clearRunnerDraft(); confirmClear = false }) { Text("清空") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } })
 
     if (confirmDebug) AlertDialog(
         onDismissRequest = { confirmDebug = false },
         title = { Text("创建调试任务？") },
-        text = { Text("将为当前代码和运行结果创建新任务。你可以在提交模型分析前检查和编辑反馈。") },
-        confirmButton = { TextButton(onClick = { confirmDebug = false; onDebug(if (compare) expected else null) }) { Text("继续") } },
+        text = { Text("将为当前代码和运行结果创建新任务，并替换当前任务表单草稿；已保存的历史任务不受影响。提交模型分析前可编辑反馈。") },
+        confirmButton = { TextButton(onClick = { confirmDebug = false; onDebug(if (model.runnerCompare) model.runnerExpected else null) }) { Text("继续") } },
         dismissButton = { TextButton(onClick = { confirmDebug = false }) { Text("取消") } },
     )
 
@@ -138,7 +131,7 @@ fun RunnerScreen(model: AssistantViewModel, onSettings: () -> Unit, onDebug: (St
             codeVersions(record).forEach { version ->
                 TextButton(onClick = {
                     selectedRecord = null
-                    if (model.runnerCode.isNotBlank() || model.runnerStdin.isNotBlank() || expected.isNotBlank()) pendingImport = record to version
+                    if (model.runnerCode.isNotBlank() || model.runnerStdin.isNotBlank() || model.runnerExpected.isNotBlank()) pendingImport = record to version
                     else importCode(record, version)
                 }) { Text(version.label) }
             }
